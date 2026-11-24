@@ -14,6 +14,7 @@ npm run dev
 ```
 
 默认服务地址为 http://127.0.0.1:5173。生产模式使用 `npm run build` 和 `npm start`。文档和会话数据写入 `data/documents/`，可通过 `PI_DOCX_DATA_DIR` 指定其他本地目录。
+曾试用 `ljs` 自研版本的工作区仍保留在 `data/studio-workspaces/`。如需打开该工作区，可在启动前设置 `$env:PI_DOCX_DATA_DIR = 'data/studio-workspaces'`；两个目录不会自动合并。
 
 `prepare:pi` 调用 Pi 官方模型数据生成脚本，首次安装或更新 Pi 源码后联网执行；日常启动无需重复执行。发布包需包含生成的 `vendor/pi/packages/ai/src/providers/data/` 数据。
 
@@ -36,9 +37,9 @@ npm run dev -- --port 5174
 
 ## 当前功能
 
-- 新建空白 DOCX、打开本地 DOCX、编辑正文、保存到本机文档空间、导出副本。
-- 文档采用不可变版本存储；保存检查 revision，防止旧版本覆盖；支持恢复为新的版本。
-- Pi 通过本地上游源码运行，提供读取结构、格式分析、受限格式应用及验证四个工具。
+- Vue 编辑器提供分页显示和手动编辑；保存携带当前版本号。导出读取服务端已保存的 DOCX，不再次经过编辑器转换。
+- 文档原件保留；新工作稿按 DOCX 部件压缩、去重保存，支持把历史版本恢复为新版本。
+- Agent 只调用服务端 OOXML 工具。处理期间暂停手动编辑；每次提交后编辑器加载新的服务端工作稿，不在浏览器回放格式操作。
 - 在“模型设置”中配置 OpenAI Chat Completions 兼容服务。也可通过 `OPENAI_API_KEY`、`PI_API_BASE_URL`、`PI_MODEL` 设置启动默认值。页面输入的密钥只保存在服务进程内存，文件配置则在每次启动时加载；浏览器聊天会向所配置的模型服务发送指令和文档结构摘要。
 - 格式写入经过白名单校验、结构保护比较和保存重读；未验证的复杂文档边界会在验证信息中注明。
 
@@ -57,7 +58,7 @@ npm run build
 
 Pi 源码位于 `vendor/pi`，上游 https://github.com/earendil-works/pi ，MIT 许可证；基线为 v1.4.0，提交 `4a080252f06caf63a525d7873c5d94d3c23887e0`。运行时通过上游 source-resolver 加载本地 TypeScript 源码，并非另装 Pi SDK。
 
-当前文档处理使用 DOCX Editor 适配层及必要的 OOXML 补充操作，不再依赖 `@docx4j/core-ts`。编辑器使用 Apache-2.0 的 `@docx-editor.dev/vue` 和 `core` 2.33.0。
+`@docx-editor.dev/vue` 和 `core` 2.33.0（Apache-2.0）只用于浏览器显示、分页与手动编辑。Agent 写入由自研 OOXML 内核完成。浏览器分页不是 Word/WPS 的视觉验收；复杂 DOCX 手编往返需用目标办公软件核对。
 
 `vendor/pi` 以源码快照纳入仓库，克隆后不需要初始化子模块；其上游许可证和源码一并保留。首次安装仍需执行 `npm run prepare:pi` 生成模型数据。
 

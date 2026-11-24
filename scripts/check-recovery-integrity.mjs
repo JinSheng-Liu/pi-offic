@@ -1,5 +1,5 @@
 import {readFile,writeFile} from 'node:fs/promises'
-import {readEditorDocument} from '../server/document/editor-reader.mjs'
+import {readOoxmlDocument as readEditorDocument} from '../server/document/ooxml-reader.mjs'
 import {unpack,digest} from '../server/document/package.mjs'
 const l=JSON.parse(await readFile('output/recovery-live-location.json','utf8'))
 const meta=JSON.parse(await readFile(l.root+'/'+l.id+'/metadata.json','utf8'))

@@ -1,7 +1,7 @@
 import {readFile,writeFile,mkdir} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {inspect} from '../server/engine.mjs'
-import {readEditorDocument,findTextRanges} from '../server/document/editor-reader.mjs'
+import {readOoxmlDocument as readEditorDocument,findTextRanges} from '../server/document/ooxml-reader.mjs'
 const base='http://127.0.0.1:5175'
 const health=await(await fetch(base+'/api/health')).json()
 assert.equal(health.testMode,true)

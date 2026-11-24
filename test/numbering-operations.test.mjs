@@ -1,23 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {format} from '../server/engine.mjs'
-import {documentFixture, paragraph} from './helpers/docx-fixture.mjs'
+import {documentFixture} from './helpers/docx-fixture.mjs'
 import {W, M, xml, canonical} from '../server/document/package.mjs'
 import {unzipSync} from 'fflate'
 import {validateOperations} from '../server/document/rules.mjs'
-
-test('renumberHeadings corrects explicit heading prefixes only', async () => {
-  const source = documentFixture([
-    '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第1章 绪论</w:t></w:r></w:p>',
-    '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>1.1 背景</w:t></w:r></w:p>',
-    '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第3章 结果</w:t></w:r></w:p>'
-  ].join(''))
-  const result = await format(source, [{scope:'renumberHeadings'}])
-  const text = new TextDecoder().decode(unzipSync(result.bytes)['word/document.xml'])
-  assert.match(text, /第1章 绪论/)
-  assert.match(text, /1\.1 背景/)
-  assert.match(text, /第2章 结果/)
-})
 
 test('numberEquations adds native SEQ fields to independent display equations', async () => {
   const source = documentFixture([
@@ -46,19 +33,7 @@ test('numbering parameters cannot escape their scope or mix with ordinary format
   assert.throws(() => validateOperations([{scope:'numberEquations', format:'invalid'}]), /无效/)
   assert.throws(() => validateOperations([{scope:'numberEquations', prefix:'\n'}]), /无效/)
   assert.throws(() => validateOperations([{scope:'numberEquations'}, {scope:'renumberHeadings'}]), /独立/)
-  assert.throws(() => validateOperations([{scope:'renumberHeadings', indices:[0]}]), /仅指定/)
-})
-
-test('heading correction preserves ordinary paragraphs and refuses native lists', async () => {
-  const heading = '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>3 章节</w:t></w:r></w:p>'
-  const source = documentFixture(paragraph('2026 正文保持') + heading)
-  const result = await format(source, [{scope:'renumberHeadings'}])
-  const before = xml(unzipSync(source)['word/document.xml'])
-  const after = xml(unzipSync(result.bytes)['word/document.xml'])
-  assert.equal(canonical(before.getElementsByTagNameNS(W,'p')[0]), canonical(after.getElementsByTagNameNS(W,'p')[0]))
-  await assert.rejects(format(result.bytes, [{scope:'renumberHeadings'}]), /未发现/)
-  const native = documentFixture(heading.replace('</w:pPr>', '<w:numPr><w:numId w:val="1"/></w:numPr></w:pPr>'))
-  await assert.rejects(format(native, [{scope:'renumberHeadings'}]), /原生列表/)
+  assert.throws(() => validateOperations([{scope:'renumberHeadings', indices:[0]}]), /停用/)
 })
 
 test('formula numbering preserves numeric affixes and rejects mixed content', async () => {

@@ -2,8 +2,8 @@ import {isDeepStrictEqual} from 'node:util'
 import {zipSync} from 'fflate'
 import {XMLSerializer} from '@xmldom/xmldom'
 import {unpack,xml,W,digest,canonical,compareProtected,problem} from './package.mjs'
-import {readEditorDocument} from './editor-reader.mjs'
-import {fontProperties,paragraphProperties} from '../../shared/editor-format-ops.mjs'
+import {readOoxmlDocument as readEditorDocument} from './ooxml-reader.mjs'
+import {fontProperties,paragraphProperties} from '../../shared/ooxml-format-properties.mjs'
 const children=n=>Array.from(n?.childNodes||[]).filter(n=>n.nodeType===1)
 const child=(n,name)=>children(n).find(n=>n.namespaceURI===W&&n.localName===name)
 function add(parent,name,attributes={}) {
@@ -24,17 +24,24 @@ export async function applyNamedStyle(bytes,op,signal,formatParagraphs,paragraph
  const original=readEditorDocument(bytes)
  const indices=[...new Set(op.indices)]
  if(indices.some(i=>!original.paragraphs[i]||original.paragraphs[i].generatedToc))throw problem('命名样式不能用于无效段落或自动目录',422)
- const formatted=await formatParagraphs(bytes,[{scope:'indices',indices,font:op.font,paragraph:op.paragraph}],signal)
- const expected=readEditorDocument(formatted.bytes),parts=unpack(formatted.bytes)
+ const emphasisKeys=op.preserveInlineEmphasis?['bold','italic'].filter(key=>op.font?.[key]!==undefined):[]
+ const baseFont=Object.fromEntries(Object.entries(op.font || {}).filter(([key])=>!emphasisKeys.includes(key)))
+ const hasBaseChanges=Object.keys(baseFont).length||Object.keys(op.paragraph||{}).length
+ const formatted=hasBaseChanges
+  ? await formatParagraphs(bytes,[{scope:'indices',indices,font:baseFont,paragraph:op.paragraph}],signal)
+  : {bytes}
+ const expected=hasBaseChanges?readEditorDocument(formatted.bytes):original,parts=unpack(formatted.bytes)
  if(!parts['word/styles.xml'])throw problem('缺少样式定义',422)
  const styles=xml(parts['word/styles.xml']),document=xml(parts['word/document.xml']),nodes=paragraphNodes(document)
  if(nodes.length!==expected.paragraphs.length)throw problem('样式段落定位不一致',422)
- const fonts=fontProperties(op.font),paragraphs=paragraphProperties(op.paragraph)
+ const fonts=fontProperties(op.font),runFonts=fontProperties(baseFont),paragraphs=paragraphProperties(op.paragraph)
  if(op.paragraph?.outlineLevel!==undefined)paragraphs.push({localName:'outlineLvl',attributes:{val:String(op.paragraph.outlineLevel-1)}})
  const applied=new Map()
  for(const index of indices) {
   signal?.throwIfAborted()
-  const p=nodes[index],pr=child(p,'pPr')||add(p,'pPr')
+  const p=nodes[index]
+  let pr=child(p,'pPr')
+  if(!pr){pr=document.createElementNS(W,'w:pPr');p.insertBefore(pr,p.firstChild)}
   // Use the original base, not navigation-only styles introduced by formatting.
   let base=original.paragraphs[index].styleId
   const existing=children(styles.documentElement).filter(n=>n.localName==='style')
@@ -60,7 +67,7 @@ export async function applyNamedStyle(bytes,op,signal,formatParagraphs,paragraph
   // Visit runs and paragraph marks, but never enter nested drawing text boxes.
   const clear=n=>{
    if(n!==p&&n.namespaceURI===W&&['p','drawing','pict'].includes(n.localName))return
-   if(n.namespaceURI===W&&['r','pPr'].includes(n.localName))removeProperties(child(n,'rPr'),fonts)
+   if(n.namespaceURI===W&&['r','pPr'].includes(n.localName))removeProperties(child(n,'rPr'),n.localName==='r'?runFonts:fonts)
    for(const c of children(n))clear(c)
   }
   clear(p);applied.set(index,id)
@@ -70,10 +77,24 @@ export async function applyNamedStyle(bytes,op,signal,formatParagraphs,paragraph
  const output=Buffer.from(zipSync(parts)),actual=readEditorDocument(output)
  const validation=compareProtected(bytes,output)
  if(actual.text!==original.text)throw problem('命名样式改变正文内容',422)
+ const checkedFont=font=>Object.fromEntries(Object.entries(font).filter(([key])=>!emphasisKeys.includes(key)))
+ const checkedRuns=paragraph=>paragraph.runs.map(r=>[checkedFont(r.font),r.effectiveFonts])
  for(const [index,id] of applied) {
   const before=expected.paragraphs[index],after=actual.paragraphs[index]
   if(after.styleId!==id)throw problem('命名样式关联重读失败',422)
-  if(!isDeepStrictEqual(before.font,after.font)||!isDeepStrictEqual(before.format,after.format)||!isDeepStrictEqual(before.runs.map(r=>[r.font,r.effectiveFonts]),after.runs.map(r=>[r.font,r.effectiveFonts])))throw problem('样式继承与直接格式结果不一致，未提交',422)
+   if(!isDeepStrictEqual(checkedFont(before.font),checkedFont(after.font))||!isDeepStrictEqual(before.format,after.format)||!isDeepStrictEqual(checkedRuns(before),checkedRuns(after)))throw problem('样式继承与直接格式结果不一致，未提交',422)
+  for (const key of emphasisKeys) {
+   if (after.styleEmphasis[key]!==op.font[key]) throw problem('段落字形回读失败，未提交',422)
+   for (const [runIndex,run] of before.runs.entries()) {
+    const next=after.runs[runIndex]
+    const property=key==='bold'?'b':'i'
+    if (!isDeepStrictEqual(run.value.rPr?.[property],next.value.rPr?.[property])
+      || !isDeepStrictEqual(run.value.rPr?.rStyle,next.value.rPr?.rStyle)
+      || (run.font[key]!==before.styleEmphasis[key] && next.font[key]!==run.font[key])) {
+     throw problem('段内强调保留验证失败，未提交',422)
+    }
+   }
+  }
  }
  // All non-target paragraphs retain their exact XML, in addition to package protection.
  const oldNodes=paragraphNodes(xml(unpack(bytes)['word/document.xml']))

@@ -3,13 +3,20 @@ import {atomicReplace} from './atomic-replace.mjs'
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 
-export async function saveTaskResult(folder,result) {
+async function writeResult(folder, file, result) {
   const temporary=join(folder,`task-${randomUUID()}.tmp`)
   await writeFile(temporary,JSON.stringify(result,null,2),{encoding:'utf8',flag:'wx'})
-  await atomicReplace(temporary,join(folder,'last-task.json'))
+  await atomicReplace(temporary,join(folder,file))
 }
-export async function readTaskResult(folder) {
-  try{return JSON.parse(await readFile(join(folder,'last-task.json'),'utf8'))}
+
+export async function saveTaskResult(folder, result) {
+  if (result.templateSnapshot) await writeResult(folder, `template-task-${result.taskId}.json`, result)
+  await writeResult(folder, 'last-task.json', result)
+}
+
+export async function readTaskResult(folder, templateTaskId) {
+  const file = templateTaskId ? `template-task-${templateTaskId}.json` : 'last-task.json'
+  try{return JSON.parse(await readFile(join(folder,file),'utf8'))}
   catch(error){if(error.code==='ENOENT')return null;throw error}
 }
 export function taskResult(state,startRevision,currentRevision,commits,error,plans=[]) {

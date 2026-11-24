@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { documentFixture, paragraph } from './helpers/docx-fixture.mjs'
 
 // Run the actual Pi provider against a deterministic local Chat Completions endpoint.
 test('HTTP model stream completes, releases task lock and persists conversation', async () => {
@@ -18,6 +19,7 @@ test('HTTP model stream completes, releases task lock and persists conversation'
     const request = JSON.parse(requestBody)
     assert.ok(request.tools?.some(tool=>tool.function.name==='inspect_document'),'document requests must include actual tool declarations')
     assert.ok(request.tools?.some(tool=>tool.function.name==='update_task_checklist'))
+    assert.ok(request.tools?.some(tool=>tool.function.name==='apply_native_numbering'))
     if (mode === 'commit-fail') {
       if(callCount++===0){
         res.writeHead(200,{'content-type':'text/event-stream'})
@@ -26,11 +28,45 @@ test('HTTP model stream completes, releases task lock and persists conversation'
       }
       req.socket.destroy();return
     }
-    if (mode === 'resume-check') {assert.match(JSON.stringify(request.messages.filter(m=>m.role==='user').at(-1).content),/已提交版本：2/)}
+    if (mode === 'resume-check') {assert.match(JSON.stringify(request.messages.filter(m=>m.role==='user').map(m=>m.content)),/已提交版本：2/)}
     if (mode === 'disconnect') { req.socket.destroy(); return }
     if (mode === 'slow') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.flushHeaders(); return }
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     const chunk = (delta, finish_reason = null) => ({ id: 'test', object: 'chat.completion.chunk', created: 1, model: 'test-model', choices: [{ index: 0, delta, finish_reason }] })
+    if (mode === 'header-footer') {
+      const step = callCount++
+      if (step === 0) {
+        assert.ok(request.tools.some(tool => tool.function.name === 'set_header_footer'))
+        const args = { revision: 1, sectionIndices: [0], kind: 'header', variant: 'first', text: '首页页眉', titlePage: true }
+        const call = { index: 0, id: 'header-footer', type: 'function', function: { name: 'set_header_footer', arguments: JSON.stringify(args) } }
+        res.write(`data: ${JSON.stringify(chunk({ role: 'assistant', tool_calls: [call] }))}\n\n`)
+        res.write(`data: ${JSON.stringify(chunk({}, 'tool_calls'))}\n\n`)
+        res.end('data: [DONE]\n\n'); return
+      }
+      const result = JSON.parse(request.messages.filter(m => m.role === 'tool').at(-1).content)
+      assert.equal(result.revision, 2)
+      assert.equal(result.validation.status, 'partial')
+      assert.ok(result.validation.checks.includes('页眉页脚分节关系与设置回读'))
+      assert.equal(result.visualVerified, false)
+    }
+    if (mode === 'numbering') {
+      const step = callCount++
+      if (step === 0) {
+        const args = { revision: 1, groups: [{
+          levels: [{ numbering: 'ChineseCounting', formatString: [0, '、'] }],
+          items: [{ index: 0, level: 0, removePrefix: '一、' }, { index: 1, level: 0, removePrefix: '三、' }],
+        }] }
+        res.write(`data: ${JSON.stringify(chunk({ role: 'assistant', tool_calls: [{ index: 0, id: 'native-numbering', type: 'function', function: { name: 'apply_native_numbering', arguments: JSON.stringify(args) } }] }))}\n\n`)
+        res.write(`data: ${JSON.stringify(chunk({}, 'tool_calls'))}\n\n`)
+        res.end('data: [DONE]\n\n'); return
+      }
+      if (step === 1) {
+        const result = JSON.parse(request.messages.filter(m => m.role === 'tool').at(-1).content)
+        assert.equal(result.revision, 2)
+        assert.equal(result.affected, 2)
+        assert.equal(result.visualVerified, false)
+      }
+    }
     if(mode==='blocked-evidence'){
       const step=callCount++
       if(step===2)assert.match(JSON.stringify(request.messages.at(-1)),/真实失败/)
@@ -105,7 +141,7 @@ test('HTTP model stream completes, releases task lock and persists conversation'
       res.end('data: [DONE]\n\n'); return
     }
     if (mode === 'replay' && callCount++ === 0) {
-      const args={revision:1,operations:[{scope:'all',paragraph:{lineSpacingMultiple:1.5},font:{size:12}}]}
+       const args={revision:1,operations:[{scope:'indices',indices:[0],paragraph:{lineSpacingMultiple:1.5},font:{size:12}}]}
       res.write(`data: ${JSON.stringify(chunk({role:'assistant',tool_calls:[{index:0,id:'replay-format',type:'function',function:{name:'apply_formatting',arguments:JSON.stringify(args)}}]}))}\n\n`)
       res.write(`data: ${JSON.stringify(chunk({},'tool_calls'))}\n\n`)
       res.end('data: [DONE]\n\n');return
@@ -141,6 +177,25 @@ test('HTTP model stream completes, releases task lock and persists conversation'
     assert.equal(created.status, 201)
     const path = `/api/documents/${created.body.id}`
     assert.equal((await jsonRequest(path + '/chat', 'POST', { message: '测试', revision: 99 })).status, 409)
+
+    const folder = join(directory, created.body.id)
+    const metadata = JSON.parse(await readFile(join(folder, 'metadata.json'), 'utf8'))
+    const versionFile = join(folder, metadata.versions[0].file)
+    const original = await readFile(versionFile)
+    await writeFile(versionFile, '测试用损坏文档', 'utf8')
+    assert.equal((await fetch(base + path + '/file')).status, 200)
+    const partFile = join(folder,'parts',metadata.versions[0].parts['word/document.xml']+'.gz')
+    const originalPart = await readFile(partFile)
+    await writeFile(partFile, '测试用损坏部件', 'utf8')
+    const initializationFailure = await fetch(base + path + '/chat', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message: '测试初始化失败', revision: 1 }),
+    })
+    assert.equal(initializationFailure.status, 200)
+    assert.match(await initializationFailure.text(), /event: error[\s\S]*回溯部件已损坏/)
+    await writeFile(versionFile, original)
+    await writeFile(partFile, originalPart)
+
     for (let i = 0; i < 2; i++) {
       const response = await fetch(base + path + '/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: '测试流式回复', revision: 1 }) })
       assert.equal(response.status, 200)
@@ -150,7 +205,36 @@ test('HTTP model stream completes, releases task lock and persists conversation'
       assert.doesNotMatch(text, /event: error/)
     }
     const history = await jsonRequest(path + '/chat')
+    const furnitureDoc = await jsonRequest('/api/documents', 'POST')
+    const furniturePath = `/api/documents/${furnitureDoc.body.id}`
+    mode = 'header-footer'; callCount = 0
+    const furnitureResponse = await fetch(base + furniturePath + '/chat', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message: '开启首页不同并设置首页页眉', revision: 1 }),
+    })
+    assert.equal(furnitureResponse.status, 200)
+    assert.match(await furnitureResponse.text(), /set_header_footer/)
+    const furnitureOutline = (await jsonRequest(furniturePath + '/outline')).body
+    assert.equal(furnitureOutline.revision, 2)
+    assert.equal(furnitureOutline.sections[0].titlePage, true)
+    assert.equal(furnitureOutline.sections[0].headers[0].type, 'first')
     assert.equal(history.body.messages.length, 4)
+    const numberedUpload = await fetch(base + '/api/documents?name=numbering.docx', {
+      method: 'POST', headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+      body: documentFixture(paragraph('一、要求。正文内容') + paragraph('三、另一个要求')),
+    })
+    assert.equal(numberedUpload.status, 201)
+    const numberedPath = `/api/documents/${(await numberedUpload.json()).id}`
+    mode = 'numbering'; callCount = 0
+    const numberedResponse = await fetch(base + numberedPath + '/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: '将两条要求转换为原生中文自动编号', revision: 1 }) })
+    const numberedEvents = await numberedResponse.text()
+    assert.match(numberedEvents, /设置原生自动编号/)
+    assert.doesNotMatch(numberedEvents, /event: error/)
+    const numberedOutline = (await jsonRequest(numberedPath + '/outline')).body
+    assert.equal(numberedOutline.revision, 2)
+    assert.equal(numberedOutline.paragraphs[0].text, '要求。正文内容')
+    assert.equal(numberedOutline.paragraphs[0].numbering.id, numberedOutline.paragraphs[1].numbering.id)
+    mode = 'text'
     const checklistDoc=await jsonRequest('/api/documents','POST'),checklistPath=`/api/documents/${checklistDoc.body.id}`
     mode='checklist';callCount=0
     const checklistResponse=await fetch(base+checklistPath+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message:'全文排版',revision:1})})
@@ -217,9 +301,11 @@ test('HTTP model stream completes, releases task lock and persists conversation'
     const frame=replayEvents.split('\n\n').find(f=>f.startsWith('event: document\n'))
     assert.ok(frame)
     const commit=JSON.parse(frame.split('data: ')[1])
-    assert.equal(commit.previousRevision,1);assert.equal(commit.revision,2)
-    assert.equal(commit.replay.kind,'format-v1');assert.equal(commit.replay.targets[0].indices[0],0)
-    assert.match(commit.replay.before,/^[a-f0-9]{64}$/);assert.match(commit.replay.after,/^[a-f0-9]{64}$/)
+     assert.equal(commit.revision,2)
+     assert.deepEqual(commit.changeTargets,[0])
+     const confirmed = await fetch(base+replayPath+'/file?revision=2')
+     assert.equal(confirmed.headers.get('x-document-revision'),'2')
+     assert.ok((await confirmed.arrayBuffer()).byteLength > 0)
     assert.equal((await jsonRequest(replayPath+'/task')).body.result.committedRevisions[0].replay,undefined)
     const repairDoc = await jsonRequest('/api/documents', 'POST')
     const repairPath = `/api/documents/${repairDoc.body.id}`
@@ -258,6 +344,15 @@ test('HTTP model stream completes, releases task lock and persists conversation'
     const cancelled=await slow.text()
     assert.match(cancelled,/event: done/)
     assert.match(cancelled,/cancelled/)
+    const pausing = await fetch(base + path + '/chat', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({message:'继续检查可暂停任务',revision:3}) })
+    assert.equal((await jsonRequest(path+'/pause','POST')).status, 200)
+    assert.match(await pausing.text(), /event: done\ndata: \{"state":"paused"\}/)
+    const paused = (await jsonRequest(path+'/task')).body.result
+    assert.equal(paused.state,'paused')
+    mode = 'normal'
+    const continued = await fetch(base + path + '/chat', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message:'继续剩余校排',revision:3,resumeTaskId:paused.taskId})})
+    assert.match(await continued.text(),/event: done/)
+    assert.equal((await jsonRequest(path+'/task')).body.result.taskId, paused.taskId)
     assert.equal((await jsonRequest(path + '/restore', 'POST', { revision: 3, target: 1 })).body.revision, 4)
   } finally {
     releaseStream?.()

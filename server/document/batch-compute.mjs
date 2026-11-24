@@ -1,4 +1,4 @@
-import { format } from './editor-adapter.mjs'
+import { format } from './format.mjs'
 import { insertCaptions } from './ooxml-captions.mjs'
 import { inspect } from './structure.mjs'
 import { problem } from './package.mjs'

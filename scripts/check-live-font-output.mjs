@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
-import {readEditorDocument} from '../server/document/editor-reader.mjs'
+import {readOoxmlDocument as readEditorDocument} from '../server/document/ooxml-reader.mjs'
 const base = 'http://127.0.0.1:5175'
 assert.equal((await (await fetch(`${base}/api/health`)).json()).testMode, true)
 const { documents } = await (await fetch(`${base}/api/documents`)).json()

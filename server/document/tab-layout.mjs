@@ -1,7 +1,7 @@
 import {XMLSerializer} from '@xmldom/xmldom'
 import {zipSync} from 'fflate'
 import {unpack,xml,W,problem,canonical,compareProtected} from './package.mjs'
-import {readEditorDocument} from './editor-reader.mjs'
+import {readOoxmlDocument as readEditorDocument} from './ooxml-reader.mjs'
 const children=(n,name)=>Array.from(n?.childNodes||[]).filter(c=>c.nodeType===1&&(!name||c.namespaceURI===W&&c.localName===name))
 function context(bytes){
   const parts=unpack(bytes),doc=xml(parts['word/document.xml']),body=doc.getElementsByTagNameNS(W,'body')[0],ps=[]

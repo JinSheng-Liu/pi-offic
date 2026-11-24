@@ -1,7 +1,10 @@
 import { problem } from './package.mjs'
+import { validateNumberingGroups } from './native-numbering.mjs'
+import { validateFurniture } from './header-footer.mjs'
 const fontKeys = new Set(['name', 'latinName', 'size', 'bold', 'italic', 'color', 'underline', 'strikeThrough', 'doubleStrikeThrough', 'subscript', 'superscript'])
 export const paginationKeys = new Set(['keepNext', 'keepLines', 'widowControl', 'pageBreakBefore'])
-const paragraphKeys = new Set([...paginationKeys, 'alignment', 'leftIndent', 'rightIndent', 'firstLineIndent', 'spaceBefore', 'spaceAfter', 'lineSpacing', 'lineSpacingMultiple', 'leadingTabPosition', 'tocPageTabPosition', 'outlineLevel'])
+export const lineSpacingKeys = ['lineSpacing', 'lineSpacingMultiple', 'lineSpacingAtLeast']
+const paragraphKeys = new Set([...paginationKeys, ...lineSpacingKeys, 'alignment', 'leftIndent', 'rightIndent', 'firstLineIndent', 'spaceBefore', 'spaceAfter', 'leadingTabPosition', 'tocPageTabPosition', 'outlineLevel'])
 const marginKeys = new Set(['top', 'right', 'bottom', 'left', 'gutter'])
 
 export function validatePage(page) {
@@ -19,10 +22,22 @@ export function validateMargins(margins) {
 export function validateOperations(operations) {
   if (!Array.isArray(operations) || !operations.length || operations.length > 30) throw problem('需要 1–30 项格式操作')
   for (const op of operations) {
-    if (!op || typeof op !== 'object' || Object.keys(op).some(k => !['scope','indices','heading','font','paragraph','style','styleName','sectionIndices','page','margins','text','occurrence','tableIndex','rowIndices','cellTargets','table','objectIndices','objectLayout','alignment','cover','columnRatios','format','prefix','suffix'].includes(k))) throw problem('未知格式操作字段')
+    if (op?.scope === 'headerFooter') {
+      if (operations.length !== 1) throw problem('页眉页脚需独立提交')
+      validateFurniture(op)
+      continue
+    }
+    if (op?.scope === 'nativeNumbering') {
+      if (operations.length !== 1 || Object.keys(op).some(k => !['scope', 'groups'].includes(k))) throw problem('原生编号需要独立执行')
+      validateNumberingGroups(op.groups)
+      continue
+    }
+    if (!op || typeof op !== 'object' || Object.keys(op).some(k => !['scope','indices','heading','font','paragraph','style','styleName','sectionIndices','page','margins','text','occurrence','tableIndex','rowIndices','cellTargets','table','objectIndices','objectLayout','alignment','cover','columnRatios','format','prefix','suffix','preserveInlineEmphasis'].includes(k))) throw problem('未知格式操作字段')
     if (!['tocEntries','tabularText','characterStyle','namedStyle','all','body','tableText','inlinePictures','headings','indices','sections','text','tableRows','tableCells','floatingObjects','tocTitle','footerPageNumber','fitTableWidth','ensurePageNumbers','convertCaptions','coverLayout','renumberHeadings','numberEquations'].includes(op.scope)) throw problem('无效操作范围')
     if(op.columnRatios!==undefined&&op.scope!=='fitTableWidth')throw problem('列宽比例仅用于表格版心适配')
     if (op.scope !== 'numberEquations' && ['format', 'prefix', 'suffix'].some(key => Object.hasOwn(op, key))) throw problem('编号格式参数仅用于公式编号')
+    if (op.preserveInlineEmphasis !== undefined && (op.scope !== 'namedStyle' || op.preserveInlineEmphasis !== true
+      || (op.font?.bold === undefined && op.font?.italic === undefined))) throw problem('保留段内强调仅用于命名样式的加粗或斜体')
     if(op.scope==='tocEntries') {
       if(operations.length!==1||Object.keys(op).length!==1)throw problem('目录条目整理需独立提交')
       continue
@@ -37,7 +52,7 @@ export function validateOperations(operations) {
       validateOperations([{...range,scope:'text'}]);continue
     }
     if(op.scope==='namedStyle') {
-      if(operations.length!==1||Object.keys(op).some(k=>!['scope','indices','styleName','font','paragraph'].includes(k))||typeof op.styleName!=='string'||!op.styleName.trim()||op.styleName.length>80||/[\x00-\x1f]/.test(op.styleName))throw problem('命名样式需独立提交段落索引、名称及格式')
+      if(operations.length!==1||Object.keys(op).some(k=>!['scope','indices','styleName','font','paragraph','preserveInlineEmphasis'].includes(k))||typeof op.styleName!=='string'||!op.styleName.trim()||op.styleName.length>80||/[\x00-\x1f]/.test(op.styleName))throw problem('命名样式需独立提交段落索引、名称及格式')
       if(op.paragraph?.leadingTabPosition!==undefined||op.paragraph?.tocPageTabPosition!==undefined)throw problem('命名样式不支持专项制表位')
       validateOperations([{scope:'indices',indices:op.indices,font:op.font,paragraph:op.paragraph}])
       continue
@@ -62,8 +77,7 @@ export function validateOperations(operations) {
       continue
     }
     if (op.scope === 'renumberHeadings') {
-      if (operations.length !== 1 || Object.keys(op).length !== 1) throw problem('标题编号校正需独立提交且仅指定scope')
-      continue
+      throw problem('手工文本编号重排已停用；请使用 apply_native_numbering 创建原生列表')
     }
     if (op.scope === 'numberEquations') {
       if (operations.length !== 1 || Object.keys(op).some(k => !['scope', 'format', 'prefix', 'suffix'].includes(k))) throw problem('公式编号需独立提交')
@@ -111,7 +125,7 @@ export function validateOperations(operations) {
       if (op.page) validatePage(op.page)
       if (op.margins) validateMargins(op.margins)
     }
-    if (op.paragraph?.lineSpacing !== undefined && op.paragraph?.lineSpacingMultiple !== undefined) throw problem('固定行距与多倍行距不能同时设置')
+    if (lineSpacingKeys.filter(key => op.paragraph?.[key] !== undefined).length > 1) throw problem('固定值、最小值和多倍行距不能同时设置')
     if (op.paragraph?.tocPageTabPosition !== undefined && (op.scope !== 'indices' || op.paragraph.leadingTabPosition !== undefined || op.style)) throw problem('目录页码制表位只能用于明确索引，不能与样式或前导Tab混用')
     if (op.paragraph?.leadingTabPosition !== undefined && (op.scope !== 'indices' || op.paragraph.firstLineIndent !== undefined || op.paragraph.leftIndent !== undefined || op.style)) throw problem('前导Tab定位只能使用明确索引，且不能同时修改缩进或样式')
     if (op.font?.subscript && op.font?.superscript) throw problem('上标和下标不能同时启用')
@@ -126,6 +140,7 @@ export function validateOperations(operations) {
     for (const [key, value] of Object.entries(op.paragraph || {})) {
       if (!paragraphKeys.has(key)) throw problem(`不支持段落属性 ${key}`)
       if (key === 'lineSpacing' && (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > 720)) throw problem('固定行距必须大于0；单倍行距请使用 lineSpacingMultiple: 1')
+      if (key === 'lineSpacingAtLeast' && (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > 720)) throw problem('最小行距须大于 0 且不超过 720 磅')
       if (key === 'lineSpacingMultiple') { if (typeof value !== 'number' || !Number.isFinite(value) || value < 1 || value > 10) throw problem('多倍行距必须为1至10倍') }
       else if (paginationKeys.has(key)) { if (typeof value !== 'boolean') throw problem('分页属性必须为布尔值') }
       else if (key === 'outlineLevel') { if (!Number.isInteger(value) || value < 1 || value > 10) throw problem('大纲层级必须为 1–9，或 10（正文）') }

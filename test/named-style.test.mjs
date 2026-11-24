@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {format} from '../server/engine.mjs'
-import {readEditorDocument} from '../server/document/editor-reader.mjs'
+import {readOoxmlDocument as readEditorDocument} from '../server/document/ooxml-reader.mjs'
 import {unpack,xml,W} from '../server/document/package.mjs'
 import {paragraphDocument} from './helpers/docx-fixture.mjs'
 import {zipSync} from 'fflate'

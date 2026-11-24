@@ -6,46 +6,6 @@ const children = node => Array.from(node.childNodes).filter(child => child.nodeT
 const direct = (node, namespace, name) => node ? children(node).find(child => child.namespaceURI === namespace && child.localName === name) : undefined
 const bodyBlocks = document => children(document.getElementsByTagNameNS(W, 'body')[0])
   .filter(node => node.namespaceURI === W && ['p', 'tbl'].includes(node.localName))
-const paragraphText = paragraph => Array.from(paragraph.getElementsByTagNameNS(W, 't')).map(node => node.textContent || '').join('')
-const paragraphLevel = paragraph => {
-  const pPr = direct(paragraph, W, 'pPr')
-  const outline = direct(pPr, W, 'outlineLvl')?.getAttributeNS(W, 'val')
-  if (outline !== undefined && outline !== null && Number(outline) <= 8) return Number(outline) + 1
-  const style = direct(pPr, W, 'pStyle')?.getAttributeNS(W, 'val') || ''
-  const match = /^Heading([1-9])$/i.exec(style)
-  return match ? Number(match[1]) : 0
-}
-
-function replaceTextPrefix(paragraph, oldPrefix, newPrefix) {
-  const runs = children(paragraph).filter(node => node.namespaceURI === W && node.localName === 'r')
-  const textNodes = runs.flatMap(run => children(run).filter(node => node.namespaceURI === W && node.localName === 't'))
-  const original = textNodes.map(node => node.textContent || '')
-  let remaining = oldPrefix.length
-  if (!textNodes.length || original.join('').slice(0, remaining) !== oldPrefix) throw problem('标题编号无法精确定位，未更改标题', 422)
-  const updated = original.map((value, index) => {
-    const consumed = Math.min(remaining, value.length)
-    remaining -= consumed
-    return (index === 0 ? newPrefix : '') + value.slice(consumed)
-  })
-  textNodes.forEach((node, index) => {
-    node.textContent = updated[index]
-    if (/^\s|\s$/u.test(updated[index])) node.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve')
-  })
-}
-
-function headingPrefix(text) {
-  const match = /^(\s*)(第\s*\d+\s*章|\d+(?:\.\d+){0,8})([.)、]?)(\s*)/u.exec(text)
-  if (!match) return null
-  return { full: match[0], leading: match[1], number: match[2], punctuation: match[3], trailing: match[4], chapter: match[2].startsWith('第') }
-}
-
-function expectedHeadingNumber(level, counters) {
-  counters[level - 1] = (counters[level - 1] || 0) + 1
-  counters.length = level
-  for (let index = 0; index < level - 1; index++) counters[index] ||= 1
-  return counters.slice(0, level).join('.')
-}
-
 function snapshotTargets(originalDocument, changedDocument, targets) {
   const encoder = new TextEncoder()
   const original = xml(encoder.encode(new XMLSerializer().serializeToString(originalDocument)))
@@ -68,40 +28,6 @@ function serializeChecked(bytes, parts, document, originalDocument, targetIndice
   const allParts = { ...parts, 'word/document.xml': output }
   for (const [name, data] of Object.entries(parts)) if (name !== 'word/document.xml' && allParts[name] !== data) throw problem('操作改动了非目标 DOCX 部件', 422)
   return { bytes: zipSync(allParts), affected, validation: { status: 'passed', checks, limitations: ['已验证 OOXML 编号域和目标范围；最终分页、域显示与视觉位置需在 Word/WPS 或编辑器中检查'] } }
-}
-
-export function renumberHeadings(bytes, signal) {
-  signal?.throwIfAborted()
-  const parts = unpack(bytes)
-  const originalDocument = xml(parts['word/document.xml'])
-  const document = xml(parts['word/document.xml'])
-  const blocks = bodyBlocks(document)
-  const counters = []
-  const targets = []
-  let changed = 0
-  for (let index = 0; index < blocks.length; index++) {
-    signal?.throwIfAborted()
-    const paragraph = blocks[index]
-    if (paragraph.localName !== 'p') continue
-    const level = paragraphLevel(paragraph)
-    if (!level) continue
-    const prefix = headingPrefix(paragraphText(paragraph))
-    if (!prefix) continue
-    if (direct(direct(paragraph, W, 'pPr'), W, 'numPr')) throw problem('检测到使用 Word 原生列表编号的标题；需使用编辑器列表编号能力调整，未混合重排', 422)
-    const number = prefix.chapter ? String((counters[0] || 0) + 1) : expectedHeadingNumber(level, counters)
-    if (prefix.chapter) { counters[0] = Number(number); counters.length = 1 }
-    const next = `${prefix.leading}${prefix.chapter ? `第${number}章` : number}${prefix.punctuation}${prefix.trailing}`
-    if (next === prefix.full) continue
-    const allRuns = children(paragraph).filter(node => node.namespaceURI === W && node.localName === 'r')
-    if (allRuns.length !== children(paragraph).filter(node => node.namespaceURI === W && node.localName !== 'pPr').length ||
-        allRuns.some(run => children(run).some(node => !['rPr', 't'].includes(node.localName) || node.namespaceURI !== W)))
-      throw problem('标题包含域、书签、超链接或复杂内联对象；为保护内容已停止编号重排', 422)
-    replaceTextPrefix(paragraph, prefix.full, next)
-    targets.push(index)
-    changed++
-  }
-  if (!changed) throw problem('未发现需要校正且可确认的手工编号标题', 422)
-  return serializeChecked(bytes, parts, document, originalDocument, targets, ['标题层级识别与手工编号连续性校验', '非标题正文和标题后续文字保持'], changed)
 }
 
 const numberFormats = {

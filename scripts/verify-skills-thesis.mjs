@@ -1,7 +1,7 @@
 import {readFile,writeFile} from 'node:fs/promises'
 import {isDeepStrictEqual} from 'node:util'
 import {createHash} from 'node:crypto'
-import {readEditorDocument} from '../server/document/editor-reader.mjs'
+import {readOoxmlDocument as readEditorDocument} from '../server/document/ooxml-reader.mjs'
 import {inspect,compareProtected} from '../server/engine.mjs'
 const dir='data/validation/skills-thesis',task=JSON.parse(await readFile(dir+'/task.json','utf8'))
 const original=await readFile(task.source),output=await readFile(dir+'/测试结果.docx')

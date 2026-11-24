@@ -1,6 +1,6 @@
 import { readFile, readdir, mkdir, writeFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import {readEditorDocument} from '../server/document/editor-reader.mjs'
+import {readOoxmlDocument as readEditorDocument} from '../server/document/ooxml-reader.mjs'
 import { format } from '../server/engine.mjs'
 
 // Replay the actual failed operations without calling a model or changing user history.

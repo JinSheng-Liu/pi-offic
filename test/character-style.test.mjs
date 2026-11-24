@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {format} from '../server/engine.mjs'
 import {paragraphDocument} from './helpers/docx-fixture.mjs'
-import {readEditorDocument} from '../server/document/editor-reader.mjs'
+import {readOoxmlDocument as readEditorDocument} from '../server/document/ooxml-reader.mjs'
 const op={scope:'characterStyle',indices:[0],text:'一、提高统筹认识。',styleName:'公文·段内一级标题',font:{size:18,bold:true}}
 test('inline heading gets character style while body paragraph and remaining text stay unchanged',async()=>{
  const input=paragraphDocument([op.text+'后面是正文','其他段落'])

@@ -1,7 +1,7 @@
 import {readFile, writeFile, mkdir} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {format, inspect} from '../server/engine.mjs'
-import {readEditorDocument,findTextRanges} from '../server/document/editor-reader.mjs'
+import {readOoxmlDocument as readEditorDocument,findTextRanges} from '../server/document/ooxml-reader.mjs'
 
 const original = await readFile('D:/xiangmu/agent-office/agent-office/测试文档/党政机关公文_无格式版.docx')
 const data = await inspect(original)

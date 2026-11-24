@@ -1,4 +1,3 @@
-import { executeAutomationBatch } from './editor-automation.mjs'
 import { zipSync } from 'fflate'
 import { XMLSerializer } from '@xmldom/xmldom'
 import { unpack, xml, W, compareProtected, problem } from './package.mjs'
@@ -60,32 +59,12 @@ export function formatTables(bytes, op, signal) {
     if (children(group, target.key).length > 1) throw problem('存在重复表格属性，不能安全修改', 422)
   }
 
-  let output = bytes
-  if (op.scope === 'tableCells' || headerRowCount !== undefined) {
-    output = executeAutomationBatch(bytes, host => {
-      const read = operation => {
-        const result = host.execute({ operations: [operation] })
-        if (!result.ok) throw problem('无法读取原生表格定位信息', 422)
-        return result.results[0].value
-      }
-      const document = read({ op: 'getDocument' }).handle
-      const body = read({ op: 'getBody', document }).handle
-      const handles = read({ op: 'getTables', scope: { body } }).handles
-      if (handles.length !== tables.length) throw problem('原生表格索引与文档结构不一致', 422)
-      const table = handles[op.tableIndex]
-      if (headerRowCount !== undefined) return [{ op: 'updateTable', table, mutation: { kind: 'properties', headerRowCount } }]
-      return targets.map(target => ({ op: 'updateTableCell',
-        cell: read({ op: 'getTableCell', table, rowIndex: target.rowIndex, cellIndex: target.cellIndex }).handle,
-        properties: { verticalAlignment: op.table.verticalAlignment } }))
-    }).bytes
-  }
-  const outputParts = unpack(output), document = xml(outputParts['word/document.xml'])
+  const outputParts = unpack(bytes), document = xml(outputParts['word/document.xml'])
   const outputRows = locate(document, op.tableIndex).rows
-  // Only these two row properties lack an equivalent public Automation write.
-  for (const target of targets.filter(target => ['cantSplit', 'trHeight'].includes(target.key))) {
+  for (const target of targets) {
     const row = owner(outputRows, target)
-    let group = children(row, 'trPr')[0]
-    if (!group) { group = document.createElementNS(W, 'w:trPr'); row.insertBefore(group, row.firstChild) }
+    let group = children(row, target.group)[0]
+    if (!group) { group = document.createElementNS(W, `w:${target.group}`); row.insertBefore(group, row.firstChild) }
     const old = children(group, target.key)[0]
     const node = document.createElementNS(W, `w:${target.key}`)
     node.setAttributeNS(W, 'w:val', String(target.value))

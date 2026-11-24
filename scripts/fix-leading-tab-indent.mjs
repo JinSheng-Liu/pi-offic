@@ -1,6 +1,6 @@
 import {readFile,writeFile,mkdir} from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import {readEditorDocument} from '../server/document/editor-reader.mjs'
+import {readOoxmlDocument as readEditorDocument} from '../server/document/ooxml-reader.mjs'
 import {format,inspect,unpack,digest} from '../server/engine.mjs'
 const root='data/documents/3501e5c4-ed8d-4857-96e4-294b79ce0146'
 const metadata=JSON.parse(await readFile(`${root}/metadata.json`,'utf8'))

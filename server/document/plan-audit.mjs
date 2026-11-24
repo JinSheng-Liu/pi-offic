@@ -1,9 +1,14 @@
 import {inspect} from './structure.mjs'
+import {lineSpacingKeys} from './rules.mjs'
 
 // Checks only explicit plan targets. A model-authored plan is not evidence that
 // every requirement in natural language was captured, nor that pages look right.
 export async function auditPlan(bytes,steps){
-  const data=await inspect(bytes),expected=new Map(),sectionExpected=new Map(),footerExpected=new Map(),checks=[],unsupported=[]
+  return auditPlanInspection(await inspect(bytes),steps)
+}
+
+export function auditPlanInspection(data,steps){
+  const expected=new Map(),sectionExpected=new Map(),footerExpected=new Map(),checks=[],unsupported=[]
   for(const step of steps)for(const op of step.operations){
     if(op.scope==='ensurePageNumbers'){
       for(const section of data.pageNumbers)checks.push({label:step.label,target:`section:${section.index}.pageNumber`,passed:section.format==='decimal'&&section.footers.some(f=>f.type==='default')&&section.footers.every(f=>f.valid&&f.pageFields.length===1&&f.pageFields[0].alignment==='center')})
@@ -36,15 +41,15 @@ export async function auditPlan(bytes,steps){
         sectionExpected.set(`${index}.${kind}.${key}`,{index,kind,key,value,label:step.label})
       continue
     }
-    const supported=['namedStyle','all','tableText','inlinePictures','headings','indices']
+    const supported=['namedStyle','all','body','tableText','inlinePictures','headings','indices']
     if(!supported.includes(op.scope)){unsupported.push({label:step.label,scope:op.scope,reason:'此类型尚未纳入跨批次最终属性验收；单批校验不等于全文完成'});continue}
-    const ps=data.paragraphs.filter(p=>op.scope==='all'||op.scope==='tableText'&&p.tableNestingLevel>0||op.scope==='inlinePictures'&&p.inlinePictureCount>0&&!p.text.trim()||op.scope==='headings'&&p.heading>0&&(!op.heading||p.heading===op.heading)||['indices','namedStyle'].includes(op.scope)&&op.indices.includes(p.index))
+    const ps=data.paragraphs.filter(p=>op.scope==='all'||op.scope==='body'&&p.role==='unclassified-text'||op.scope==='tableText'&&p.tableNestingLevel>0||op.scope==='inlinePictures'&&p.inlinePictureCount>0&&!p.text.trim()||op.scope==='headings'&&p.heading>0&&(!op.heading||p.heading===op.heading)||['indices','namedStyle'].includes(op.scope)&&op.indices.includes(p.index))
     if(!ps.length)checks.push({label:step.label,target:op.scope,passed:false,reason:'没有匹配目标'})
     for(const p of ps){
       const e=expected.get(p.index)||{font:{},paragraph:{}}
+      if(lineSpacingKeys.some(key=>op.paragraph?.[key]!==undefined))for(const key of lineSpacingKeys)delete e.paragraph[key]
       Object.assign(e.font,op.font);Object.assign(e.paragraph,op.paragraph)
-      if(op.paragraph?.lineSpacingMultiple!==undefined)delete e.paragraph.lineSpacing
-      if(op.paragraph?.lineSpacing!==undefined)delete e.paragraph.lineSpacingMultiple
+      for(const key of ['bold','italic'])if(op.font?.[key]!==undefined)(e.styleEmphasis??={})[key]=op.preserveInlineEmphasis===true
       if(op.font?.name&&!op.font.latinName)e.font.latinName=op.font.name
       if(op.style){e.style=op.style;delete e.styleName}
       if(op.scope==='namedStyle'){e.styleName=op.styleName.trim();delete e.style}
@@ -62,9 +67,10 @@ export async function auditPlan(bytes,steps){
     if(e.style)check('style',p.style===e.style)
     if(e.styleName)check('styleName',[e.styleName,`${e.styleName} · ${p.style.slice(-6)}`].includes(p.styleName))
     for(const [key,value]of Object.entries(e.font)){
-      if(key==='name')check('eastAsia',p.font.effectiveFonts.length>0&&p.font.effectiveFonts.every(f=>f.eastAsia===value&&!f.eastAsiaTheme))
+      if(e.styleEmphasis?.[key])check('style.'+key,p.styleEmphasis?.[key]===value)
+      else if(key==='name')check('eastAsia',p.font.effectiveFonts.length>0&&p.font.effectiveFonts.every(f=>f.eastAsia===value&&!f.eastAsiaTheme))
       else if(key==='latinName')check('latin',p.font.effectiveFonts.length>0&&p.font.effectiveFonts.every(f=>f.ascii===value&&f.hAnsi===value&&!f.asciiTheme&&!f.hAnsiTheme))
-      else if(Object.hasOwn(p.font,key))check('font.'+key,key==='color'?String(p.font[key]).replace(/^#/,'').toLowerCase()===String(value).replace(/^#/,'').toLowerCase():p.font[key]===value)
+      else if(Object.hasOwn(p.font,key))check('font.'+key,key==='color'?String(p.font[key]).replace(/^#/,'').toLowerCase()===String(value).replace(/^#/,'').toLowerCase():p.font[key]===(key==='size'?Math.round(value*2)/2:value))
       else unsupported.push({label:e.label,target:index,property:key,reason:'尚无对应最终属性读数'})
     }
     for(const [key,value]of Object.entries(e.paragraph)){
@@ -72,9 +78,16 @@ export async function auditPlan(bytes,steps){
         const tabs=p.tabStops.direct
         check(key,tabs.length===1&&tabs[0].positionTwips===Math.round(value*20)&&tabs[0].alignment===(key==='leadingTabPosition'?'left':'right'))
       }
-      else if(key==='lineSpacingMultiple')check(key,p.lineSpacing.rule==='auto'&&p.lineSpacing.multiple===value)
+      else if(lineSpacingKeys.includes(key)) {
+        const rule = { lineSpacingMultiple:'auto', lineSpacingAtLeast:'atLeast', lineSpacing:'exact' }[key]
+        check(key,p.lineSpacing.rule===rule&&p.lineSpacing.rawValue===Math.round(value*(rule==='auto'?240:20)))
+      }
       else if(Object.hasOwn(p.pagination,key))check(key,p.pagination[key]===value)
-      else if(Object.hasOwn(p.paragraph,key))check(key,p.paragraph[key]===(({Center:'Centered',Justify:'Justified'})[value]||value))
+      else if(Object.hasOwn(p.paragraph,key)) {
+        const expected = ['leftIndent','rightIndent','firstLineIndent','spaceBefore','spaceAfter'].includes(key)
+          ? Math.round(value * 20) / 20 : (({Center:'Centered',Justify:'Justified'})[value] || value)
+        check(key,p.paragraph[key]===expected)
+      }
       else unsupported.push({label:e.label,target:index,property:key,reason:'尚无对应最终属性读数'})
     }
   }

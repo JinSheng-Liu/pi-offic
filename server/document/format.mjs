@@ -1,25 +1,26 @@
 import {formatTocEntries,tabularTextToTable} from './tab-layout.mjs'
 import {applyCharacterStyle} from './character-style.mjs'
 import {applyNamedStyle} from './named-style.mjs'
-import {createFormatReplay} from './format-replay.mjs'
 import {ensurePageNumbers} from './ensure-page-numbers.mjs'
 import {fitTableWidth} from './table-width.mjs'
 import {layoutCover} from './cover-layout.mjs'
 import {convertCaptions} from './convert-captions.mjs'
-import {readEditorDocument,findTextRanges} from './editor-reader.mjs'
-import {formatEditorParagraphs} from './editor-format.mjs'
+import {readOoxmlDocument as readEditorDocument,findTextRanges,paragraphNodes} from './ooxml-reader.mjs'
+import {formatOoxmlParagraphs} from './ooxml-format.mjs'
 import { zipSync } from 'fflate'
 import { XMLSerializer } from '@xmldom/xmldom'
 import { unpack, xml, W, digest, canonical, compareProtected, problem } from './package.mjs'
 import { inspect } from './structure.mjs'
 import { isBodyCandidate } from './paragraph-role.mjs'
-import { validateOperations, paginationKeys } from './rules.mjs'
+import { validateOperations, lineSpacingKeys, paginationKeys } from './rules.mjs'
 import { formatFooterPageNumber } from './footer-page-number.mjs'
+import { formatHeaderFooter } from './header-footer.mjs'
 import { separateTocTitle } from './toc-layout.mjs'
 import { flowObjects } from './object-flow.mjs'
 import { formatTables } from './table-layout.mjs'
 import { applySectionOperations } from './ooxml-sections.mjs'
-import { numberEquations, renumberHeadings } from './numbering-operations.mjs'
+import { numberEquations } from './numbering-operations.mjs'
+import { applyNativeNumbering } from './native-numbering.mjs'
 // Character snapshots permit native run splitting while protecting every unselected
 // character's direct formatting. Complex inline structures are deliberately refused.
 function rangeSnapshot(paragraph) {
@@ -49,14 +50,7 @@ function rangeSnapshot(paragraph) {
 // Match the body API's container traversal without entering paragraph drawings/text boxes.
 // Block-level alternate content needs editor branch selection and is deliberately refused here.
 function editableParagraphNodes(document) {
-  const result = []
-  const walk = node => {
-    if (node.namespaceURI === W && node.localName === 'p') { result.push(node); return }
-    if (node.namespaceURI === 'http://schemas.openxmlformats.org/markup-compatibility/2006' && node.localName === 'AlternateContent') throw problem('分支内容暂不支持局部格式定位', 422)
-    for (const child of Array.from(node.childNodes)) if (child.nodeType === 1) walk(child)
-  }
-  walk(document.getElementsByTagNameNS(W, 'body')[0])
-  return result
+  return paragraphNodes(document.getElementsByTagNameNS(W, 'body')[0])
 }
 
 async function formatText(bytes, op, signal) {
@@ -74,7 +68,7 @@ async function formatText(bytes, op, signal) {
   const snapshot = rangeSnapshot(source)
   if (snapshot.map(c => c.char).join('') !== p.text) throw problem('文字范围与文档字符位置不一致', 422)
   const font = { ...op.font, ...(op.font.color ? { color: op.font.color.startsWith('#') ? op.font.color : `#${op.font.color}` } : {}) }
-  let output = formatEditorParagraphs(bytes,[{indices:op.indices,op:{font,range:{start:range.start,end:range.end}}}],signal)
+  let output = formatOoxmlParagraphs(bytes,[{indices:op.indices,op:{font,range:{start:range.start,end:range.end}}}],signal)
   const savedParts = unpack(output), after = xml(savedParts['word/document.xml'])
   const target = editableParagraphNodes(after)[op.indices[0]]
   // The editor may split runs without copying rsid metadata. Restore it per original
@@ -144,9 +138,10 @@ export async function format(bytes, operations, signal) {
   if(operations[0].scope==='coverLayout')return layoutCover(bytes,operations[0],signal)
   if (operations[0].scope==='convertCaptions') return convertCaptions(bytes,operations[0],signal)
   if (operations[0].scope==='footerPageNumber') return formatFooterPageNumber(bytes,operations[0],signal)
+  if (operations[0].scope === 'headerFooter') return formatHeaderFooter(bytes, operations[0], signal)
   if (operations[0].scope==='tocTitle') return separateTocTitle(bytes,operations[0],signal)
   if (operations[0].scope==='floatingObjects') return flowObjects(bytes,operations[0],signal)
-  if (operations[0].scope === 'renumberHeadings') return renumberHeadings(bytes, signal)
+  if (operations[0].scope === 'nativeNumbering') return applyNativeNumbering(bytes, operations[0], signal)
   if (operations[0].scope === 'numberEquations') return numberEquations(bytes, operations[0], signal)
   if (!operations.some(op => ['characterStyle','text','tableRows','tableCells'].includes(op.scope))) return formatParagraphs(bytes, operations, signal)
   let result = {bytes, affected:0}, checks = new Set(), limitations = new Set()
@@ -272,7 +267,7 @@ async function formatParagraphs(bytes, operations, signal) {
     parts['word/document.xml']=new TextEncoder().encode(new XMLSerializer().serializeToString(document))
     output=zipSync(parts)
   }
-  if (targets.length) output = formatEditorParagraphs(output, targets, signal)
+  if (targets.length) output = formatOoxmlParagraphs(output, targets, signal)
   if (navigationStyles.size) {
     const parts = unpack(output)
     const styles = xml(parts['word/styles.xml'])
@@ -307,6 +302,15 @@ async function formatParagraphs(bytes, operations, signal) {
     comparisonOutput = zipSync(parts)
   }
   const validation = compareProtected(originalBytes, comparisonOutput)
+  if (targets.length) {
+    const selected = new Set(targets.flatMap(target => target.indices))
+    const main = snapshot => editableParagraphNodes(xml(unpack(snapshot)['word/document.xml']))
+    const before = main(originalBytes), after = main(output)
+    if (before.length !== after.length || before.some((node, i) => !selected.has(i) && canonical(node) !== canonical(after[i]))) {
+      throw problem('格式批次影响了未选中的段落', 422)
+    }
+    validation.checks.push('未选中段落属性保持')
+  }
   let sectionAffected = 0
   if (sectionOperations.length) {
     const result = applySectionOperations(output, sectionOperations)
@@ -333,8 +337,9 @@ async function formatParagraphs(bytes, operations, signal) {
   for (const { indices, op } of targets) for (const i of indices) {
     const prev = expected.get(i) || { font: {}, paragraph: {} }
     if (op.font?.name && !op.font.latinName) delete prev.font.latinName
-    if (op.paragraph?.lineSpacingMultiple !== undefined) delete prev.paragraph.lineSpacing
-    if (op.paragraph?.lineSpacing !== undefined) delete prev.paragraph.lineSpacingMultiple
+    if (lineSpacingKeys.some(key => op.paragraph?.[key] !== undefined)) {
+      for (const key of lineSpacingKeys) delete prev.paragraph[key]
+    }
     expected.set(i, { style: op.style ?? prev.style, font: { ...prev.font, ...op.font }, paragraph: { ...prev.paragraph, ...op.paragraph } })
   }
   for (const [i, e] of expected) {
@@ -349,10 +354,30 @@ async function formatParagraphs(bytes, operations, signal) {
         if (fonts?.eastAsia !== e.font.name || fonts.eastAsiaTheme) throw problem('中文字体保存验证失败', 422)
       }
     }
-    for (const [key, val] of Object.entries(e.font)) if (p.font[key === 'latinName' ? 'name' : key] !== (key === 'name' ? e.font.latinName || val : val)) throw problem(`字体属性 ${key} 保存验证失败`, 422)
-    for (const [key, val] of Object.entries(e.paragraph)) if ((['leadingTabPosition','tocPageTabPosition'].includes(key) ? (p.p.pPr?.tabs?.tab?.length === 1 && p.p.pPr.tabs.tab[0].val === (key==='leadingTabPosition'?'left':'right') ? p.p.pPr.tabs.tab[0].pos / 20 : undefined) : key === 'lineSpacingMultiple' ? (p.p.pPr?.spacing?.lineRule === 'auto' ? p.p.pPr.spacing.line / 240 : undefined) : paginationKeys.has(key) ? p.p.pPr?.[key]?.val : p[key]) !== (['leadingTabPosition','tocPageTabPosition'].includes(key) ? Math.round(val*20)/20 : key === 'lineSpacingMultiple' ? Math.round(val*240)/240 : val)) throw problem(`段落属性 ${key} 保存验证失败`, 422)
+    for (const [key, val] of Object.entries(e.font)) {
+      const expectedValue = key === 'name' ? e.font.latinName || val : key === 'size' ? Math.round(val * 2) / 2 : val
+      if (p.font[key === 'latinName' ? 'name' : key] !== expectedValue) throw problem(`字体属性 ${key} 保存验证失败`, 422)
+    }
+    for (const [key, val] of Object.entries(e.paragraph)) {
+      let actual = p[key], expectedValue = val
+      if (['leadingTabPosition', 'tocPageTabPosition'].includes(key)) {
+        const tabs = p.p.pPr?.tabs?.tab
+        actual = tabs?.length === 1 && tabs[0].val === (key === 'leadingTabPosition' ? 'left' : 'right') ? tabs[0].pos / 20 : undefined
+        expectedValue = Math.round(val * 20) / 20
+      } else if (lineSpacingKeys.includes(key)) {
+        const spacing = p.p.pPr?.spacing
+        const rule = { lineSpacing: 'exact', lineSpacingMultiple: 'auto', lineSpacingAtLeast: 'atLeast' }[key]
+        const units = key === 'lineSpacingMultiple' ? 240 : 20
+        actual = spacing?.lineRule === rule ? spacing.line / units : undefined
+        expectedValue = Math.round(val * units) / units
+      } else if (paginationKeys.has(key)) {
+        actual = p.p.pPr?.[key]?.val
+      } else if (['leftIndent','rightIndent','firstLineIndent','spaceBefore','spaceAfter'].includes(key)) {
+        expectedValue = Math.round(val * 20) / 20
+      }
+      if (actual !== expectedValue) throw problem(`段落属性 ${key} 保存验证失败`, 422)
+    }
   }
   validation.checks.push('目标格式重读验证', '正文文本一致')
-  return { bytes: output, validation, affected: expected.size + sectionAffected,
-    ...(!hasSupplementalWrites&&!sectionOperations.length?{replay:createFormatReplay(originalBytes,output,targets)}:{}) }
+  return { bytes: output, validation, affected: expected.size + sectionAffected }
 }

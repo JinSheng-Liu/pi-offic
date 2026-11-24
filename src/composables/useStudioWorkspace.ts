@@ -15,13 +15,10 @@ import type {
   DocumentMeta,
   ChatLine,
   SectionInfo,
-  FormatReplay,
 } from '../types'
 import { api, consumeEvents } from '../lib/api'
 import { createEditorEventHandler } from '../lib/editor-events'
 import { groupHistory } from '../lib/history'
-import { applyFormatReplay } from '../lib/format-replay'
-import type { ReplayLocation } from '../lib/format-replay'
 
 const LF = String.fromCharCode(10)
 
@@ -85,35 +82,22 @@ export function useStudioWorkspace() {
   )
   const chatInput = ref('')
   const activeTool = ref('')
-  const followChanges = ref(true)
-  const changeLocation = ref('')
-  let latestChangeLocation: ReplayLocation | undefined
-  let lastFollowTime = 0
+  const previewSyncFailed = ref(false)
 
-  function pauseFollowing() {
-    if (aiBusy.value) followChanges.value = false
-  }
-
-  function locateChange(location?: ReplayLocation) {
-    if (location) {
-      latestChangeLocation = location
-      changeLocation.value = location.text
+  async function retryPreview() {
+    if (!documentId.value || !previewBehind.value || aiBusy.value || refreshingAfterTask.value || dirty.value) return
+    refreshingAfterTask.value = true
+    errorMessage.value = ''
+    try {
+      await refreshMetadataOnly(documentId.value)
+    } catch (error) {
+      errorMessage.value = error instanceof Error ? error.message : '文档同步失败'
+    } finally {
+      refreshingAfterTask.value = false
     }
-    if (!followChanges.value) return
-    if (location && performance.now() - lastFollowTime < 250) return
-    lastFollowTime = performance.now()
-    const editor = editorRef.value?.getEditor()
-    if (!editor || !latestChangeLocation) return
-    editor.scrollToBlock(latestChangeLocation.blockId, { block: 'centerIfNeeded' })
-  }
-
-  function resumeFollowing() {
-    followChanges.value = true
-    locateChange()
   }
 
   async function syncPreview(id: string, targetRevision: number) {
-    latestChangeLocation = undefined
     const editor = editorRef.value?.getEditor()
     if (!editor || !('surface' in editor) || !('mountGeneration' in editor))
       throw new Error('编辑器挂载实例尚未就绪')
@@ -123,14 +107,21 @@ export function useStudioWorkspace() {
       const response = await fetch(
         `/api/documents/${id}/file?revision=${targetRevision}`,
       )
-      if (!response.ok) throw new Error('无法读取更新后的文档')
+      if (!response.ok || Number(response.headers.get('x-document-revision')) !== targetRevision)
+        throw new Error('无法读取已提交的文档版本')
+      const bytes = await response.arrayBuffer()
+      if (documentId.value !== id || dirty.value) throw new Error('文档状态已变化，已停止刷新')
       const result = await refresh.applyUpdate({
         submission,
         sequence: targetRevision,
-        bytes: await response.arrayBuffer(),
+        bytes,
       })
       if (!result.ok) throw new Error(`预览同步失败：${result.code}`)
       previewRevision.value = targetRevision
+      previewSyncFailed.value = false
+    } catch (error) {
+      previewSyncFailed.value = true
+      throw error
     } finally {
       refresh.finish(submission)
     }
@@ -226,7 +217,6 @@ export function useStudioWorkspace() {
   })
 
   async function fetchDocument(id: string, preserveConversation = false) {
-    latestChangeLocation = undefined
     const meta = await api<DocumentMeta>(`/api/documents/${id}`)
     const [file, checked, history] = await Promise.all([
       fetch(`/api/documents/${id}/file?revision=${meta.revision}`),
@@ -240,6 +230,7 @@ export function useStudioWorkspace() {
     documentId.value = meta.id
     revision.value = meta.revision
     previewRevision.value = meta.revision
+    previewSyncFailed.value = false
     fileName.value = meta.name
     documentData.value = loadedBytes
     documentKey.value++
@@ -254,15 +245,14 @@ export function useStudioWorkspace() {
   }
 
   async function refreshMetadataOnly(id: string) {
-    const [meta, checked] = await Promise.all([
-      api<DocumentMeta>(`/api/documents/${id}`),
-      api<{ validation: Validation; sections: SectionInfo[] }>(
-        `/api/documents/${id}/validate`,
-      ),
-    ])
+    const meta = await api<DocumentMeta>(`/api/documents/${id}`)
+    if (documentId.value !== id) return
     revision.value = meta.revision
     if (previewRevision.value !== meta.revision)
       await syncPreview(id, meta.revision)
+    const checked = await api<{ validation: Validation; sections: SectionInfo[] }>(
+      `/api/documents/${id}/validate?revision=${meta.revision}`,
+    )
     documents.value = documents.value.some((d) => d.id === meta.id)
       ? documents.value.map((d) => (d.id === meta.id ? meta : d))
       : [meta, ...documents.value]
@@ -470,10 +460,12 @@ export function useStudioWorkspace() {
   }
 
   async function exportFile() {
-    if (!editorRef.value || previewBehind.value) return
+    if (!documentId.value || closingBlocked.value || dirty.value) return
     try {
-      const buffer = await editorRef.value.save()
-      if (!buffer) throw new Error('编辑器没有返回文档内容')
+      const response = await fetch(`/api/documents/${documentId.value}/file?revision=${revision.value}`)
+      if (!response.ok || Number(response.headers.get('x-document-revision')) !== revision.value)
+        throw new Error('无法读取待导出的已保存文档')
+      const buffer = await response.arrayBuffer()
       const url = URL.createObjectURL(
         new Blob([buffer], {
           type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -633,9 +625,6 @@ export function useStudioWorkspace() {
     if (!prompt || sendBlockedReason.value) return
     errorMessage.value = ''
     aiBusy.value = true
-    followChanges.value = true
-    changeLocation.value = ''
-    latestChangeLocation = undefined
     if (dirty.value && !(await saveFile())) {
       aiBusy.value = false
       return
@@ -655,78 +644,17 @@ export function useStudioWorkspace() {
     activeTool.value = ''
     const controller = new AbortController()
     abortController.value = controller
-    let needsFullSnapshot = false
 
     try {
       const response = await fetch(`/api/documents/${targetDocId}/chat`, {
         method: 'POST',
         signal: controller.signal,
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ message: prompt, revision: revision.value, editorCapabilities: { nativeToc: true } }),
+        body: JSON.stringify({ message: prompt, revision: revision.value }),
       })
 
       let completed = false
       const handleEvent = async (event: string, payload: any) => {
-        if (event === 'editor_request') {
-          const url = `/api/documents/${targetDocId}/editor-request?token=${encodeURIComponent(payload.token)}`
-          try {
-            if (targetDocId !== documentId.value || dirty.value || payload.revision !== revision.value) throw new Error('文档状态已变化，取消原生目录操作')
-            const editor = editorRef.value?.getEditor()
-            if (!editor || !('surface' in editor)) throw new Error('编辑器尚未就绪')
-            const input = await fetch(url, { signal: controller.signal })
-            if (!input.ok) throw new Error('目录请求已失效')
-            const refresh = createDocumentRefresh(editor as DocxEditorInstance)
-            const submission = await refresh.capture()
-            try {
-              const applied = await refresh.applyUpdate({ submission, sequence: payload.revision, bytes: await input.arrayBuffer() })
-              if (!applied.ok) throw new Error('目录准备文档加载失败')
-            } finally { refresh.finish(submission) }
-            const currentEditor = editorRef.value?.getEditor()
-            if (!currentEditor) throw new Error('刷新后编辑器尚未就绪')
-            const selected = currentEditor.exec({ type: 'setSelection', anchor: { paraId: payload.paraId } })
-            if (!selected.ok) throw new Error(`无法定位原生操作位置：${JSON.stringify(selected)}`)
-            if (payload.mode === 'threeLineTable') {
-              const tableSelection = { type: 'selectTableRegion' as const, region: 'table' as const }
-              if (!currentEditor.can(tableSelection).ok) throw new Error('当前位置无法选择目标表格')
-              if (!currentEditor.exec(tableSelection).ok) throw new Error('目标表格选择失败')
-              const clear = { type: 'setTableBorders' as const, scope: 'none' as const, target: 'all' as const }
-              if (!currentEditor.can(clear).ok || !currentEditor.exec(clear).ok) throw new Error('清除表格边框失败')
-              const line = (scope: 'top' | 'bottom') => ({
-                type: 'setTableBorders' as const,
-                scope,
-                spec: { style: 'single' as const, size: 8, color: { kind: 'hex' as const, value: '000000' } },
-              })
-              for (const scope of ['top', 'bottom'] as const) {
-                const command = line(scope)
-                if (!currentEditor.can(command).ok || !currentEditor.exec(command).ok) throw new Error(`设置表格${scope === 'top' ? '顶线' : '底线'}失败`)
-              }
-              const headerSelection = { type: 'selectTableRegion' as const, region: 'row' as const }
-              if (!currentEditor.can(headerSelection).ok || !currentEditor.exec(headerSelection).ok) throw new Error('选择表头行失败')
-              const headerLine = line('bottom')
-              if (!currentEditor.can(headerLine).ok || !currentEditor.exec(headerLine).ok) throw new Error('设置表头下线失败')
-            } else {
-              const command = payload.mode === 'refresh'
-                ? { type: 'refreshToc' as const, mode: 'entire' as const }
-                : { type: 'insertToc' as const }
-              if (!currentEditor.can(command).ok) throw new Error('当前位置无法执行原生目录命令')
-              const result = currentEditor.exec(command)
-              if (!result.ok) throw new Error('原生目录命令执行失败')
-            }
-            const bytes = await currentEditor.save()
-            controller.signal.throwIfAborted()
-            const accepted = await fetch(url, { method: 'PUT', body: bytes, signal: controller.signal })
-            if (!accepted.ok) throw new Error('目录结果回传失败')
-            needsFullSnapshot = true
-            if (!completed) reply.status = '原生操作已完成，正在校验并保存'
-          } catch (error) {
-            needsFullSnapshot = true
-            if (!controller.signal.aborted) {
-              await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: error instanceof Error ? error.message : '目录执行失败' }) }).catch(() => {})
-              await syncPreview(targetDocId, revision.value)
-            }
-          }
-          return
-        }
         if (event === 'status') {
           if (payload.message) reply.status = payload.message
           else if (payload.state === 'running') reply.status = '正在处理文档'
@@ -804,41 +732,10 @@ export function useStudioWorkspace() {
           payload.revision > revision.value
         ) {
           revision.value = payload.revision
-          const editor = editorRef.value?.getEditor()
-          if (
-            !needsFullSnapshot &&
-            payload.replay?.kind === 'format-v1' &&
-            payload.previousRevision === previewRevision.value &&
-            editor
-          ) {
-            try {
-              await applyFormatReplay(
-                editor,
-                payload.replay as FormatReplay,
-                (done, total, _index, location) => {
-                  locateChange(location)
-                  if (!completed) reply.status = `正在原位更新格式 (${done}/${total})…`
-                },
-              )
-              previewRevision.value = payload.revision
-            } catch {
-              needsFullSnapshot = true
-              await syncPreview(targetDocId, revision.value)
-              // A successful full sync establishes a new replay baseline.
-              // Keep later ordinary formatting incremental in the same task.
-              needsFullSnapshot = false
-            }
-          } else {
-            needsFullSnapshot = true
-            try {
-              await syncPreview(targetDocId, revision.value)
-              // Full synchronization completed; future format-v1 commits can
-              // safely replay from this preview revision again.
-              needsFullSnapshot = false
-            } catch {
-              errorMessage.value =
-                '新版本已提交，但预览刷新失败；任务结束后将再次同步'
-            }
+          try {
+            await syncPreview(targetDocId, payload.revision)
+          } catch {
+            previewSyncFailed.value = true
           }
         }
         if (event === 'task_result' && payload.state !== 'complete') {
@@ -876,16 +773,10 @@ export function useStudioWorkspace() {
       refreshingAfterTask.value = true
       aiBusy.value = false
       if (!dirty.value && targetDocId) {
-        const taskError = errorMessage.value
         try {
-          if (needsFullSnapshot || previewRevision.value !== revision.value) {
-            await syncPreview(targetDocId, revision.value)
-          } else {
-            await refreshMetadataOnly(targetDocId)
-          }
-          await refreshList()
-          if (taskError) errorMessage.value = taskError
+          await refreshMetadataOnly(targetDocId)
         } catch (error) {
+          if (previewBehind.value) previewSyncFailed.value = true
           errorMessage.value =
             error instanceof Error ? error.message : '任务结束后同步失败'
         }
@@ -1053,10 +944,8 @@ export function useStudioWorkspace() {
     closingBlocked,
     chatInput,
     activeTool,
-    followChanges,
-    changeLocation,
-    pauseFollowing,
-    resumeFollowing,
+    previewSyncFailed,
+    retryPreview,
     formatValidation,
     versions,
     historyGroups,

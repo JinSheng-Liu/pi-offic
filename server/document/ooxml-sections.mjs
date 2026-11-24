@@ -1,4 +1,3 @@
-import { executeAutomationBatch } from './editor-automation.mjs'
 import { zipSync } from 'fflate'
 import { XMLSerializer } from '@xmldom/xmldom'
 import { unpack, xml, W, problem } from './package.mjs'
@@ -42,42 +41,19 @@ export function applySectionOperations(bytes, operations) {
     }
   }
   {
-    const native = executeAutomationBatch(bytes, host => {
-      const read = operation => {
-        const result = host.execute({ operations: [operation] })
-        if (!result.ok) throw problem('无法读取编辑器分节', 422)
-        return result.results[0].value
-      }
-      const handle = read({ op: 'getDocument' }).handle
-      const handles = read({ op: 'getSections', document: handle }).handles
-      const marginKeys = {
-        top: 'topMargin', right: 'rightMargin', bottom: 'bottomMargin',
-        left: 'leftMargin', header: 'headerDistance', footer: 'footerDistance',
-      }
-      return operations.flatMap(operation => {
-        const setup = {}
-        if (operation.page?.widthTwips !== undefined) setup.pageWidth = operation.page.widthTwips / 20
-        if (operation.page?.heightTwips !== undefined) setup.pageHeight = operation.page.heightTwips / 20
-        if (operation.page?.orientation !== undefined) setup.orientation = operation.page.orientation
-        for (const [key, value] of Object.entries(operation.margins || {})) {
-          if (key !== 'gutter') setup[marginKeys[key]] = value / 20
-        }
-        if (!Object.keys(setup).length) return []
-        return [...new Set(operation.sectionIndices)].map(index => ({
-          op: 'setPageSetup', section: handles[index], setup,
-        }))
-      })
-    })
-    // Only the unsupported gutter property is supplemented after native edits.
-    const outputParts = unpack(native.bytes)
+    const outputParts = unpack(bytes)
     const outputDocument = xml(outputParts['word/document.xml'])
     const outputSections = sectionNodes(outputDocument.getElementsByTagNameNS(W, 'body')[0])
-    let patchedGutter = false
     for (const operation of operations) {
-      if (operation.margins?.gutter === undefined) continue
       for (const index of new Set(operation.sectionIndices)) {
         const section = outputSections[index]
-        if (!section) throw problem('原生编辑器保存后的分节数量不一致', 422)
+        if (!section) throw problem('分节数量不一致', 422)
+        if (operation.page) {
+          let size = child(section, 'pgSz')
+          if (!size) { size = outputDocument.createElementNS(W, 'w:pgSz'); section.insertBefore(size, child(section, 'pgMar') || section.firstChild) }
+          for (const [key, value] of Object.entries(operation.page)) size.setAttributeNS(W, `w:${({widthTwips:'w',heightTwips:'h',orientation:'orient'})[key]}`, String(value))
+        }
+        if (!operation.margins) continue
         let margin = Array.from(section.childNodes).find(node => node.namespaceURI === W && node.localName === 'pgMar')
         if (!margin) {
           margin = outputDocument.createElementNS(W, 'w:pgMar')
@@ -85,13 +61,12 @@ export function applySectionOperations(bytes, operations) {
             ['paperSrc', 'pgBorders', 'lnNumType', 'pgNumType', 'cols', 'formProt', 'vAlign', 'noEndnote', 'titlePg', 'textDirection', 'bidi', 'rtlGutter', 'docGrid', 'printerSettings', 'sectPrChange'].includes(node.localName))
           section.insertBefore(margin, next || null)
         }
-        margin.setAttributeNS(W, 'w:gutter', String(operation.margins.gutter))
-        patchedGutter = true
+        for (const [key, value] of Object.entries(operation.margins)) margin.setAttributeNS(W, `w:${key}`, String(value))
       }
     }
-    if (patchedGutter) outputParts['word/document.xml'] = new TextEncoder().encode(new XMLSerializer().serializeToString(outputDocument))
+    outputParts['word/document.xml'] = new TextEncoder().encode(new XMLSerializer().serializeToString(outputDocument))
     return {
-      bytes: patchedGutter ? zipSync(outputParts) : native.bytes,
+      bytes: zipSync(outputParts),
       affected: operations.reduce((sum, op) => sum + new Set(op.sectionIndices).size, 0),
     }
   }

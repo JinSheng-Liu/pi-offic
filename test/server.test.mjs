@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {paragraphDocument,documentFixture,paragraph,richParagraph,table,withInlinePicture} from './helpers/docx-fixture.mjs'
-import {readEditorDocument,findTextRanges} from '../server/document/editor-reader.mjs'
+import {readOoxmlDocument as readEditorDocument,findTextRanges} from '../server/document/ooxml-reader.mjs'
 import { unzipSync, zipSync } from 'fflate'
 import { DocumentStore } from '../server/store.mjs'
 import { validateOperations } from '../server/document/rules.mjs'
@@ -422,7 +422,7 @@ test('formats commit immutable revisions, enforce revisions and restore as a new
     const restored = await store.restore(document.id, 2, 1)
     assert.equal(restored.revision, 3)
     assert.deepEqual(Buffer.from(await store.bytes(document.id)), Buffer.from(original))
-    assert.deepEqual(Buffer.from(await store.bytes(document.id, 2)), Buffer.from(formatted))
+    assert.deepEqual(unzipSync(await store.bytes(document.id, 2)), unzipSync(formatted))
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
 

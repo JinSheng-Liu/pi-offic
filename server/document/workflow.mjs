@@ -11,7 +11,7 @@ export class DocumentWorkflow {
         ? await this.store.bytes(batch.referenceId, batch.referenceRevision) : undefined
       const {result, summary, validation} = await runDocumentJob('batch', {source, reference, batch, revision}, signal)
       signal?.throwIfAborted()
-      const document = await this.store.commit(meta, result.bytes, summary, validation, result.replay, this.store.taskContext.getStore())
+      const document = await this.store.commit(meta, result.bytes, summary, validation, this.store.taskContext.getStore())
       return {document, affected:result.affected, validation,
         ...(result.captions ? {captions:result.captions} : {})}
     })

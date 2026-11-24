@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs'
 import {zipSync} from 'fflate'
-import {createBlankDocument} from '../../server/document/editor-automation.mjs'
+import {createBlankDocument} from '../../server/document/blank.mjs'
 import {unpack,W} from '../../server/document/package.mjs'
 export const escapeXml=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 export const paragraph=text=>`<w:p><w:r><w:t${/^\s|\s$/.test(text)?' xml:space="preserve"':''}>${escapeXml(text)}</w:t></w:r></w:p>`

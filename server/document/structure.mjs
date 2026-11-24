@@ -1,6 +1,6 @@
 import {inspectFooters} from './footer-inspection.mjs'
 import {isCaptionLabel} from './caption-label.mjs'
-import {readEditorDocument} from './editor-reader.mjs'
+import {readOoxmlDocument as readEditorDocument} from './ooxml-reader.mjs'
 import { unpack, xml, W, A, M, V, digest } from './package.mjs'
 import { paginationKeys } from './rules.mjs'
 import { paragraphRole } from './paragraph-role.mjs'
@@ -39,7 +39,8 @@ export async function inspect(bytes) {
   const body = readEditorDocument(bytes)
   const mainDocument = xml(parts['word/document.xml'])
   const documentBody = mainDocument.getElementsByTagNameNS(W, 'body')[0]
-  const tabSetting = parts['word/settings.xml'] ? xml(parts['word/settings.xml']).getElementsByTagNameNS(W, 'defaultTabStop')[0] : undefined
+  const settings = parts['word/settings.xml'] ? xml(parts['word/settings.xml']) : undefined
+  const tabSetting = settings?.getElementsByTagNameNS(W, 'defaultTabStop')[0]
   const defaultTabStop = tabSetting ? Number(tabSetting.getAttributeNS(W, 'val')) : null
   const sdkParagraphs = body.paragraphs
   const cellIds = new Map()
@@ -63,6 +64,7 @@ export async function inspect(bytes) {
     indentWarning: p.text.startsWith('\t') && (p.firstLineIndent !== 0 || p.leftIndent !== 0)
       ? '前导制表符与段落缩进同时存在，实际首行位置由制表位决定，需检查是否重复缩进；不要批量删除标题或列表的合法缩进' : undefined,
     heading: p.outlineLevel <= 9 ? p.outlineLevel : 0,
+    styleEmphasis: p.styleEmphasis,
     font: { effectiveFonts:p.runs.length?p.runs.map(r=>r.effectiveFonts):[p.effectiveMarkFonts], paragraphMarkFonts:p.p.pPr?.rPr?.rFonts ? Object.fromEntries(['ascii','hAnsi','eastAsia'].map(key=>[key,p.p.pPr.rPr.rFonts[key]??null])) : null, name: p.font.name, size: p.font.size, bold: p.font.bold, italic: p.font.italic, color:p.font.color, underline:p.font.underline,
       asciiDirect: [...new Set(p.runs.map(run => run.value.rPr?.rFonts?.ascii ?? null))],
       hAnsiDirect: [...new Set(p.runs.map(run => run.value.rPr?.rFonts?.hAnsi ?? null))],
@@ -80,11 +82,14 @@ export async function inspect(bytes) {
   const attr = (node, name) => node?.getAttributeNS(W, name) || undefined
   const children = (node, name) => Array.from(node?.childNodes || []).filter(child => child.nodeType === 1 && child.namespaceURI === W && child.localName === name)
   const sectionElements = sectionNodes(documentBody)
+  const enabled = element => Boolean(element) && !['0', 'false', 'off'].includes(element.getAttributeNS(W, 'val'))
+  const evenAndOddHeaders = enabled(settings?.getElementsByTagNameNS(W, 'evenAndOddHeaders')[0])
   const sections = sectionElements.map((section, index) => {
     const size = children(section, 'pgSz')[0], margins = children(section, 'pgMar')[0]
     const refs = name => children(section, name).map(reference => ({ type: attr(reference, 'type') || '', relationshipId: reference.getAttribute('r:id') || reference.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') }))
     return { index, page: size ? { widthTwips: Number(attr(size, 'w')), heightTwips: Number(attr(size, 'h')), orientation: attr(size, 'orient') || 'portrait' } : undefined,
       margins: margins ? Object.fromEntries(['top','right','bottom','left','header','footer','gutter'].map(key => [key, Number(attr(margins, key) || 0)])) : undefined,
+      titlePage: enabled(children(section, 'titlePg')[0]), evenAndOddHeaders,
       headers: refs('headerReference'), footers: refs('footerReference') }
   })
   const pageNumbers=inspectFooters(parts,sectionElements)
@@ -151,6 +156,6 @@ export async function inspect(bytes) {
       fields: elements(documentBody, 'fldSimple').length + elements(documentBody, 'instrText').length,
       footnotes: count(W, 'footnote', /^word\/footnotes\.xml$/), endnotes: count(W, 'endnote', /^word\/endnotes\.xml$/),
       headerFooterParts: pagePartCount, headerFooterReferences: relationshipIds('headerReference') + relationshipIds('footerReference') },
-    captions, captionTargets, limitations: ['font.name 是西文字体；eastAsiaDirect/eastAsiaThemes 是各文本运行的中文直接字体/主题引用，null 表示未直接指定，需继承样式或默认值，不能据此推断最终中文字体', '标题仅依据 Word 样式和大纲级别识别，不自动猜测无样式标题', '原生目录通过已连接编辑器的update_native_toc执行；页脚支持受限PAGE域设置，复杂页脚仍需单独检查；题注对象范围以实际工具能力为准'] }
+    captions, captionTargets, tocs: body.tocs, limitations: ['font.name 是西文字体；eastAsiaDirect/eastAsiaThemes 是各文本运行的中文直接字体/主题引用，null 表示未直接指定，需继承样式或默认值，不能据此推断最终中文字体', '标题仅依据 Word 样式和大纲级别识别，不自动猜测无样式标题', '原生目录更新标题及链接；目录页码由办公软件更新域。复杂页脚和题注对象需单独核对。'] }
 }
 

@@ -2,8 +2,8 @@ import {isDeepStrictEqual} from 'node:util'
 import {zipSync} from 'fflate'
 import {XMLSerializer} from '@xmldom/xmldom'
 import {unpack,xml,W,digest,canonical,compareProtected,problem} from './package.mjs'
-import {readEditorDocument,findTextRanges} from './editor-reader.mjs'
-import {fontProperties} from '../../shared/editor-format-ops.mjs'
+import {readOoxmlDocument as readEditorDocument,findTextRanges} from './ooxml-reader.mjs'
+import {fontProperties} from '../../shared/ooxml-format-properties.mjs'
 const children=n=>Array.from(n?.childNodes||[]).filter(n=>n.nodeType===1)
 const child=(n,key)=>children(n).find(n=>n.namespaceURI===W&&n.localName===key)
 function add(parent,key,attrs={}){const n=parent.ownerDocument.createElementNS(W,'w:'+key);for(const [k,v]of Object.entries(attrs))n.setAttributeNS(W,'w:'+k,String(v));parent.appendChild(n);return n}

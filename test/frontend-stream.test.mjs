@@ -13,7 +13,7 @@ test('SSE propagates HTTP errors instead of presenting success',async()=>{
  await assert.rejects(()=>consumeEvents(new Response(JSON.stringify({error:'服务不可用'}),{status:503}),()=>{}),/服务不可用/)
 })
 
-test('editor queue preserves mutation order after failure while UI events bypass it',async()=>{
+test('editor queue preserves server snapshot order after failure while UI events bypass it',async()=>{
  let release
  const gate=new Promise(resolve=>{release=resolve}),seen=[]
  const handler=createEditorEventHandler(async(event,data)=>{
@@ -24,7 +24,7 @@ test('editor queue preserves mutation order after failure while UI events bypass
  })
  const first=handler('document',{id:1})
  const rejected=assert.rejects(first,/预览失败/)
- const second=handler('editor_request',{id:2})
+ const second=handler('document',{id:2})
  const third=handler('document',{id:3})
  await handler('text',{})
  assert.ok(seen.includes('text'))

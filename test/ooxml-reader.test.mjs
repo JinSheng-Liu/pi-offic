@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {zipSync} from 'fflate'
-import {createBlankDocument} from '../server/document/editor-automation.mjs'
-import {readEditorDocument} from '../server/document/editor-reader.mjs'
+import {createBlankDocument} from '../server/document/blank.mjs'
+import {readOoxmlDocument as readEditorDocument} from '../server/document/ooxml-reader.mjs'
 import {paragraphRole} from '../server/document/paragraph-role.mjs'
-import {format} from '../server/document/editor-adapter.mjs'
+import {format} from '../server/document/format.mjs'
 import {unpack,xml,W,canonical} from '../server/document/package.mjs'
 
 function fixture(body) {
@@ -41,7 +41,6 @@ test('generated TOC paragraphs are excluded from body formatting without TOC sty
   assert.equal(paragraphRole(before.paragraphs[1]),'toc')
   const result=await format(source,[{scope:'body',font:{size:16}}])
   assert.equal(result.affected,1)
-  assert.ok(result.replay)
   const after=readEditorDocument(result.bytes)
   assert.equal(after.paragraphs[3].font.size,16)
   assert.equal(after.paragraphs[1].font.size,before.paragraphs[1].font.size)

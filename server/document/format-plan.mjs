@@ -4,7 +4,7 @@ import {problem} from './package.mjs'
 
 // Structural changes invalidate following paragraph/object indices. They remain
 // separate tools: inspect the resulting document before planning the next phase.
-const structural=new Set(['floatingObjects','tocTitle','coverLayout','convertCaptions','tabularText','numberEquations','renumberHeadings'])
+const structural=new Set(['floatingObjects','tocTitle','coverLayout','convertCaptions','tabularText','numberEquations','nativeNumbering'])
 function mergeTableWidthSteps(steps) {
   const merged=[]
   for(const step of steps){
@@ -49,6 +49,7 @@ export async function executeFormatPlan(store,id,revision,steps,signal,onProgres
   try{
     signal?.throwIfAborted()
     report.audit=await runDocumentJob('audit',{bytes:await store.bytes(id,report.currentRevision),steps:executionSteps},signal)
+    if (!report.audit.planTargetsVerified) report.state='partial'
     signal?.throwIfAborted()
   }catch(error){
     report.state=signal?.aborted?'cancelled':'partial'

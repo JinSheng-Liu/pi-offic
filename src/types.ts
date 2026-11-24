@@ -76,15 +76,3 @@ export type SectionInfo = {
   page?: { widthTwips: number; heightTwips: number; orientation: string }
   margins?: Record<string, number>
 }
-
-export type FormatReplayTarget = {
-  indices: number[]
-  op: Record<string, unknown>
-}
-
-export type FormatReplay = {
-  kind: 'format-v1'
-  before: string
-  after: string
-  targets: FormatReplayTarget[]
-}

@@ -1,7 +1,7 @@
 // Specific regression replay for the thesis, not a general tab normalization rule.
 import {readFile, writeFile, mkdir} from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import {readEditorDocument} from '../server/document/editor-reader.mjs'
+import {readOoxmlDocument as readEditorDocument} from '../server/document/ooxml-reader.mjs'
 import {format, unpack, digest} from '../server/engine.mjs'
 
 const input = 'data/validation/latin-font/论文_英文与缩进修正版.docx'

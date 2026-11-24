@@ -83,10 +83,8 @@ const {
   closingBlocked,
   chatInput,
   activeTool,
-  followChanges,
-  changeLocation,
-  pauseFollowing,
-  resumeFollowing,
+  previewSyncFailed,
+  retryPreview,
   formatValidation,
   historyGroups,
   pendingWork,
@@ -139,14 +137,7 @@ watch(
 )
 
 function guardEditorInput(event: Event) {
-  if (
-    event.type === 'keydown' &&
-    ['PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(
-      (event as KeyboardEvent).key,
-    )
-  )
-    pauseFollowing()
-  if (aiBusy.value || refreshingAfterTask.value) blockBusyEditorInput(event)
+  if (closingBlocked.value) blockBusyEditorInput(event)
 }
 
 function showMobileAssistant() {
@@ -270,7 +261,8 @@ function toggleTheme() {
               <button
                 class="button"
                 type="button"
-                :disabled="!documentId || closingBlocked"
+                :disabled="!documentId || closingBlocked || dirty"
+                :title="dirty ? '请先保存手动修改，再导出' : undefined"
                 @click="exportFile"
               >
                 <ArrowDownToLine :size="15" />导出副本
@@ -367,20 +359,7 @@ function toggleTheme() {
           documentId ? '排版工作台' : '文档启动台'
         }}</span>
         <span v-if="aiBusy" class="task-label" role="status">
-          {{
-            changeLocation
-              ? '正在更新：' + changeLocation
-              : activeTool || '正在处理文档'
-          }}
-          <button
-            v-if="!followChanges"
-            class="button button-text"
-            type="button"
-            @click="resumeFollowing"
-          >
-            跟随修改
-          </button>
-          <span v-else>跟随修改中 · 滚动可暂停</span>
+          {{ activeTool || '正在处理文档' }}
           <button class="button button-text" type="button" @click="stopMessage">
             <Square :size="12" />停止处理
           </button>
@@ -419,10 +398,17 @@ function toggleTheme() {
         </button>
       </nav>
 
-      <div v-if="errorMessage" class="workspace-error" role="alert">
+      <div v-if="errorMessage || (previewSyncFailed && !aiBusy && !refreshingAfterTask)" class="workspace-error" role="alert">
         <TriangleAlert :size="15" />
-        <span>{{ errorMessage }}</span>
+        <span>{{ errorMessage || '已保存的版本尚未加载到编辑器' }}</span>
         <button
+          v-if="previewSyncFailed && !aiBusy && !refreshingAfterTask"
+          class="button"
+          type="button"
+          @click="retryPreview"
+        >重新同步文档</button>
+        <button
+          v-if="errorMessage"
           class="icon-button"
           type="button"
           aria-label="关闭错误提示"
@@ -457,14 +443,7 @@ function toggleTheme() {
             v-if="documentId"
             class="editor-frame"
             :aria-busy="aiBusy || refreshingAfterTask"
-            @wheel.passive="pauseFollowing"
-            @touchstart.passive="pauseFollowing"
-            @pointerdown.capture="
-              (event) => {
-                pauseFollowing()
-                guardEditorInput(event)
-              }
-            "
+            @pointerdown.capture="guardEditorInput"
             @beforeinput.capture="guardEditorInput"
             @keydown.capture="guardEditorInput"
             @paste.capture="guardEditorInput"
@@ -488,7 +467,7 @@ function toggleTheme() {
               :navigation="false"
               :color-mode="theme"
               :i18n="zhCN"
-              :mode="documentBusy ? 'view' : 'edit'"
+              :mode="closingBlocked ? 'view' : 'edit'"
               locale="zh-CN"
             >
               <template #titleBarLeft>

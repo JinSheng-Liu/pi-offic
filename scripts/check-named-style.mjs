@@ -1,6 +1,6 @@
 import {readFile,writeFile,mkdir} from 'node:fs/promises'
 import {format} from '../server/engine.mjs'
-import {readEditorDocument} from '../server/document/editor-reader.mjs'
+import {readOoxmlDocument as readEditorDocument} from '../server/document/ooxml-reader.mjs'
 import {digest} from '../server/document/package.mjs'
 const source='data/documents/ea68ac07-cf3b-495a-9772-608a38afc15f/original.docx'
 const bytes=await readFile(source),before=readEditorDocument(bytes)
