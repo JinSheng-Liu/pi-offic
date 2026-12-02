@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { strToU8, strFromU8, zipSync } from 'fflate'
-import { applyNativeNumbering } from '../server/document/native-numbering.mjs'
+import { applyNativeNumbering } from '../server/document/directory/native-numbering.mjs'
 import { documentFixture, paragraph, richParagraph } from './helpers/docx-fixture.mjs'
 import { unpack, xml, W } from '../server/document/package.mjs'
-import { readOoxmlDocument as readEditorDocument } from '../server/document/ooxml-reader.mjs'
+import { readOoxmlDocument } from '../server/document/ooxml-reader.mjs'
 import { formatChineseCounting } from '../shared/chinese-numbering.mjs'
 
 const level = { numbering: 'ChineseCounting', formatString: [0, '、'], startingNumber: 1 }
@@ -16,7 +16,7 @@ test('Chinese display fallback handles digit boundaries without implementing lis
   }
 })
 function markers(bytes) {
-  return readEditorDocument(bytes, { resolveListMarkers: true }).paragraphs.map(p => p.listMarker)
+  return readOoxmlDocument(bytes, { resolveListMarkers: true }).paragraphs.map(p => p.listMarker)
 }
 
 function firstListLevel(bytes) {
@@ -31,15 +31,15 @@ test('converting a manual prefix does not introduce list indentation or a suffix
   assert.equal(level.getElementsByTagNameNS(W, 'ind').length, 0)
   assert.equal(level.getElementsByTagNameNS(W, 'tabs').length, 0)
   assert.equal(level.getElementsByTagNameNS(W, 'suff')[0]?.getAttributeNS(W, 'val'), 'nothing')
-  assert.deepEqual(readEditorDocument(result.bytes).paragraphs[0].paragraph,
-    readEditorDocument(source).paragraphs[0].paragraph)
+  assert.deepEqual(readOoxmlDocument(result.bytes).paragraphs[0].paragraph,
+    readOoxmlDocument(source).paragraphs[0].paragraph)
 })
 
 test('conversion keeps the exact whitespace after the manual marker', () => {
   for (const gap of [' ', '　', '\t']) {
     const source = documentFixture(richParagraph(`一、${gap}要求。`))
     const result = applyNativeNumbering(source, { groups: [group([item(0, `一、${gap}`)])] })
-    assert.equal(readEditorDocument(result.bytes).paragraphs[0].text, `${gap}要求。`)
+    assert.equal(readOoxmlDocument(result.bytes).paragraphs[0].text, `${gap}要求。`)
   }
 })
 
@@ -65,7 +65,7 @@ test('native numbering converts Chinese prefixes, restarts attachments and prese
     group([item(0, '一、'), item(1, '三、')]),
     group([item(3, '一、'), item(4, '二、')]),
   ] })
-  const data = readEditorDocument(result.bytes)
+  const data = readOoxmlDocument(result.bytes)
   assert.equal(data.paragraphs[0].text, '要求。正文不能改成标题。')
   assert.equal(data.paragraphs[0].runs[0].font.bold, true)
   assert.equal(data.paragraphs[0].runs.at(-1).font.bold, false)

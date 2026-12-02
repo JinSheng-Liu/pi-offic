@@ -29,7 +29,9 @@ export function runDocumentJob(kind, data, signal) {
         else resolve(result)
       }
     }
-    const abort = () => { void finish(signal.reason || new DOMException('已取消', 'AbortError')) }
+    const abort = () => {
+      void finish(signal.reason || new DOMException('已取消', 'AbortError'))
+    }
     const start = () => {
       if (finished) return
       started = true
@@ -39,7 +41,7 @@ export function runDocumentJob(kind, data, signal) {
           workerData: { kind, data }, execArgv: [],
         })
         worker.once('message', ({ error, result }) => {
-          void finish(error ? Object.assign(new Error(error.message), error) : null, result)
+          void finish(signal?.aborted ? signal.reason : error ? Object.assign(new Error(error.message), error) : null, result)
         })
         worker.once('error', error => { void finish(error) })
         worker.once('exit', code => {

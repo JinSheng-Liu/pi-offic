@@ -1,51 +1,34 @@
 <script setup lang="ts">
-import { FileText } from '@lucide/vue'
+withDefaults(
+  defineProps<{
+    size?: number
+  }>(),
+  {
+    size: 22,
+  },
+)
 </script>
 
 <template>
-  <span class="studio-brand">
-    <span class="studio-brand-mark"><FileText :size="20" /></span>
-    <span class="studio-brand-name"><b>文序</b><span>DOCX 排版</span></span>
-  </span>
+  <svg
+    class="studio-brand-mark"
+    :width="size"
+    :height="size"
+    viewBox="0 0 32 32"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    aria-hidden="true"
+  >
+    <rect x="2" y="2" width="28" height="28" rx="7" fill="var(--studio-accent)" />
+    <rect x="8.5" y="9" width="9.5" height="2.6" rx="1.3" fill="var(--studio-on-accent)" />
+    <rect x="8.5" y="14.7" width="15" height="2.2" rx="1.1" fill="var(--studio-on-accent)" fill-opacity="0.92" />
+    <rect x="8.5" y="20.2" width="11.5" height="2.2" rx="1.1" fill="var(--studio-on-accent)" fill-opacity="0.76" />
+  </svg>
 </template>
 
 <style scoped>
-.studio-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 11px;
-  color: var(--studio-text);
-  font-size: 16px;
-  font-weight: 650;
-  white-space: nowrap;
-}
 .studio-brand-mark {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
+  display: block;
   flex-shrink: 0;
-  border-radius: 7px;
-  color: var(--studio-on-accent);
-  background: var(--studio-accent);
-}
-.studio-brand-name {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-}
-.studio-brand-name b {
-  font-size: 18px;
-  font-weight: 750;
-}
-.studio-brand-name > span {
-  color: var(--studio-muted);
-  font-size: 11px;
-  font-weight: 500;
-}
-@media (max-width: 900px) {
-  .topbar .studio-brand-name > span {
-    display: none;
-  }
 }
 </style>

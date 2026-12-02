@@ -3,7 +3,8 @@ import { ref, watch } from 'vue'
 
 const props = defineProps<{
   open: boolean
-  label: string
+  label?: string
+  labelledBy?: string
   busy?: boolean
 }>()
 
@@ -21,6 +22,7 @@ watch(
     if (value && !el.open) el.showModal()
     else if (!value && el.open) el.close()
   },
+  { flush: 'post' },
 )
 
 function onCancel(event: Event) {
@@ -48,6 +50,7 @@ function onBackdropClick(event: MouseEvent) {
     ref="dialogRef"
     class="workspace-dialog"
     :aria-label="label"
+    :aria-labelledby="labelledBy"
     @cancel="onCancel"
     @close="onClose"
     @click="onBackdropClick"

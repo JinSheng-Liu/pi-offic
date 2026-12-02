@@ -10,9 +10,14 @@ dist/
 *.pem
 *.key
 
-# User documents, sessions and local verification artifacts
+# Local documents, sessions and test outputs
 /data/
 /output/
+/测试文档/
+
+# Local agent notes and generated QA artifacts
+/.pi/goals/
+/.pi/plan/
 /tmp/
 /docx_qa/
 /.playwright-cli/

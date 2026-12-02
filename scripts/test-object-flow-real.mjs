@@ -5,7 +5,7 @@ import {inspect,unpack,digest} from '../server/engine.mjs'
 const out='data/validation/object-flow-real'
 await mkdir(out,{recursive:true})
 const task=JSON.parse(await readFile('data/validation/skills-thesis/task.json','utf8'))
-const source=`data/testing/documents/${task.id}/original.docx`,original=await readFile(source)
+const original=await readFile(task.source)
 assert.equal(digest(original),task.hash)
 const store=new DocumentStore(out+'/documents')
 let meta=await store.create('通用对象处理回放.docx',original)

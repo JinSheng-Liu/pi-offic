@@ -1,7 +1,7 @@
 async page => {
   const origin = new URL(page.url()).origin
   const health = await (await page.request.get(`${origin}/api/health`)).json()
-  if (!health.testMode) throw new Error('浏览器测试必须使用 npm run dev:test 启动的隔离工作区')
+  if (!health.testMode) throw new Error('此旧浏览器脚本仅允许临时合成测试工作区，不能运行于正式入口')
   await page.unroute('**/api/documents/*/chat')
   await page.route('**/api/documents/*/chat', route => {
     if (route.request().method() !== 'POST') return route.continue()

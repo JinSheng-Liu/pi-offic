@@ -1,28 +1,29 @@
-import {
-  computed,
-  onMounted,
-  onUnmounted,
-  reactive,
-  ref,
-  shallowRef,
-  watch,
-} from 'vue'
-import { createDocumentRefresh } from '@docx-editor.dev/vue'
+import { createWorkspaceDocumentIO } from './workspace-document-io'
+import { applyReplyTextEvent } from './workspace-reply-stream'
+import { bodyStoryRoot, storyParagraphs, paragraphTextOf, paraIdOf } from '@docx-editor.dev/core/store'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import type { DocxEditorInstance } from '@docx-editor.dev/core/editor'
 import type { DocxEditorRef } from '@docx-editor.dev/vue'
-import type {
-  Validation,
-  DocumentMeta,
-  ChatLine,
-  SectionInfo,
-} from '../types'
+import { createBlankDocumentBytes } from '../../shared/blank-document.mjs'
+import type { DocumentMeta, ChatLine } from '../types'
 import { api, consumeEvents } from '../lib/api'
-import { createEditorEventHandler } from '../lib/editor-events'
-import { groupHistory } from '../lib/history'
+import { createDraftRefreshQueue } from '../lib/editor-events'
+import { readStyleCatalog, type StyleCatalog } from '../lib/document-style-catalog'
+import type { LayoutTemplate, SampleTemplate, TemplateDecision, TemplatePageDecision, TemplateTaskResult } from '../layoutTemplates'
 
-const LF = String.fromCharCode(10)
+export type SelectionContext = {
+  text: string
+  paragraphIndex?: number
+  exact?: { index: number; paragraph: string; text: string }
+}
 
-export function useStudioWorkspace() {
+const blankDraftId = 'local-blank-draft'
+const docxContentType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+
+export function useStudioWorkspace(options?: {
+  isDocumentViewActive?: () => boolean
+  getEditorFrame?: () => HTMLElement | null
+}) {
   const navigationReady = ref(false)
   onMounted(() => {
     navigationReady.value = true
@@ -31,14 +32,19 @@ export function useStudioWorkspace() {
   const editorRef = ref<DocxEditorRef | null>(null)
   const inputRef = ref<HTMLInputElement | null>(null)
   const documentData = shallowRef<ArrayBuffer | 'blank'>('blank')
+  const styleCatalog = shallowRef<StyleCatalog>(new Map())
   const documentKey = ref(0)
   const documents = ref<DocumentMeta[]>([])
+  const unreadableDocumentCount = ref(0)
   const documentId = ref('')
   const fileName = ref('未打开文档')
   const revision = ref(0)
   const previewRevision = ref(0)
   const dirty = ref(false)
+  const isBlankDraft = computed(() => documentId.value === blankDraftId)
+  const needsSave = computed(() => isBlankDraft.value || dirty.value)
   const saving = ref(false)
+  const deletingId = ref('')
   const aiBusy = ref(false)
   const documentBusy = ref(false)
   const refreshingAfterTask = ref(false)
@@ -46,29 +52,15 @@ export function useStudioWorkspace() {
   const modelConfigured = ref(false)
   const backendReady = ref(false)
   const assistantOpen = ref(true)
-  const rightTab = ref<'chat' | 'history'>('chat')
   const recentOpen = ref(false)
   const settingsOpen = ref(false)
-  const pageSettingsOpen = ref(false)
-  const sections = ref<SectionInfo[]>([])
-  const sectionSelection = ref('all')
-  const pagePreset = ref('A4')
-  const pageWidthMm = ref(210)
-  const pageHeightMm = ref(297)
-  const pageOrientation = ref<'portrait' | 'landscape'>('portrait')
-  const pageMarginsMm = ref({
-    top: 25.4,
-    right: 25.4,
-    bottom: 25.4,
-    left: 25.4,
-    gutter: 0,
-  })
   const modelName = ref('gpt-4o-mini')
   const modelBaseUrl = ref('https://api.openai.com/v1')
   const modelApiKey = ref('')
   const settingsSaving = ref(false)
   const errorMessage = ref('')
   const closeDialog = ref<HTMLDialogElement | null>(null)
+  const switchAfterClose = ref<string | null>(null)
   const previewBehind = computed(
     () => Boolean(documentId.value) && previewRevision.value !== revision.value,
   )
@@ -81,8 +73,59 @@ export function useStudioWorkspace() {
       previewBehind.value,
   )
   const chatInput = ref('')
+  const layoutTemplates = ref<LayoutTemplate[]>([])
+  const templatesLoading = ref(false)
+  const selectedTemplate = ref<LayoutTemplate | null>(null)
+  const selectedSample = ref<SampleTemplate | null>(null)
+  let importedHomeFile: { file: File; id: string } | null = null
+  const lastTemplateTask = ref<TemplateTaskResult | null>(null)
   const activeTool = ref('')
   const previewSyncFailed = ref(false)
+  const pausing = ref(false)
+  const selectionContext = ref<SelectionContext | null>(null)
+  const agentBlockId = ref('')
+  const agentBlockIds = ref<string[]>([])
+  const agentSnippet = ref('')
+  const agentActionText = ref('')
+  const agentCursorActive = computed(
+    () =>
+      (aiBusy.value || refreshingAfterTask.value) &&
+      Boolean(agentBlockIds.value.length || agentBlockId.value),
+  )
+
+  function clearAgentCursor() {
+    agentBlockId.value = ''
+    agentBlockIds.value = []
+    agentSnippet.value = ''
+    agentActionText.value = ''
+  }
+
+  function applyChangeTargetsToEditor(indices?: number[], summary?: string) {
+    if (!indices?.length) return
+    const editor = editorRef.value?.getEditor() as any
+    const part = editor?.surface?.session?.part?.()
+    const root = part && bodyStoryRoot(part)
+    const paragraphs = root ? storyParagraphs(root) : []
+    const ids = Array.from(
+      new Set(
+        indices
+          .map((index) => paragraphs[index]?.id)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    )
+    if (!ids.length) return
+    agentBlockIds.value = ids
+    agentBlockId.value = ids[0]!
+    const firstText = (part && paragraphTextOf(part, ids[0]!)) || ''
+    agentActionText.value =
+      summary || firstText.trim().slice(0, 32) || '正在校排'
+    agentSnippet.value =
+      ids.length > 1 ? `共 ${ids.length} 个区域` : '当前段落'
+  }
+
+  function clearSelectionContext() {
+    selectionContext.value = null
+  }
 
   async function retryPreview() {
     if (!documentId.value || !previewBehind.value || aiBusy.value || refreshingAfterTask.value || dirty.value) return
@@ -97,102 +140,80 @@ export function useStudioWorkspace() {
     }
   }
 
-  async function syncPreview(id: string, targetRevision: number) {
-    const editor = editorRef.value?.getEditor()
-    if (!editor || !('surface' in editor) || !('mountGeneration' in editor))
-      throw new Error('编辑器挂载实例尚未就绪')
-    const refresh = createDocumentRefresh(editor as DocxEditorInstance)
-    const submission = await refresh.capture()
-    try {
-      const response = await fetch(
-        `/api/documents/${id}/file?revision=${targetRevision}`,
-      )
-      if (!response.ok || Number(response.headers.get('x-document-revision')) !== targetRevision)
-        throw new Error('无法读取已提交的文档版本')
-      const bytes = await response.arrayBuffer()
-      if (documentId.value !== id || dirty.value) throw new Error('文档状态已变化，已停止刷新')
-      const result = await refresh.applyUpdate({
-        submission,
-        sequence: targetRevision,
-        bytes,
-      })
-      if (!result.ok) throw new Error(`预览同步失败：${result.code}`)
-      previewRevision.value = targetRevision
-      previewSyncFailed.value = false
-    } catch (error) {
-      previewSyncFailed.value = true
-      throw error
-    } finally {
-      refresh.finish(submission)
-    }
-  }
   const messagesByDocument = ref<Record<string, ChatLine[]>>({})
-  const formatValidation = ref<Validation | null>(null)
-  const abortController = shallowRef<AbortController | null>(null)
   let stopEditorChange: (() => void) | null = null
+  let stopSelectionChange: (() => void) | null = null
 
   watch(
     editorRef,
     (handle) => {
       stopEditorChange?.()
+      stopSelectionChange?.()
+      const editor = handle?.getEditor() as any
       stopEditorChange =
-        handle?.getEditor()?.on('change', (change) => {
+        editor?.on('change', (change: any) => {
           if (!change.source) markDirty()
+        }) || null
+      stopSelectionChange =
+        editor?.on('selectionChange', (snapshot: any) => {
+          if (aiBusy.value || documentBusy.value || !editor) return
+          if (!snapshot || snapshot.selectionCollapsed) {
+            selectionContext.value = null
+            return
+          }
+          try {
+            const raw = String(editor.query?.({ type: 'selectedText' }) || '').trim()
+            if (!raw) {
+              selectionContext.value = null
+              return
+            }
+            let paragraphIndex: number | undefined
+            const fromBlockId = snapshot.selection?.from?.blockId || snapshot.selection?.from?.paraId
+            const part = editor.surface?.session?.part?.()
+            const root = part && bodyStoryRoot(part)
+            if (root && part) {
+              const paragraphs = storyParagraphs(root)
+              if (fromBlockId) {
+                const idx = paragraphs.findIndex((node) => node.id === fromBlockId)
+                if (idx >= 0) paragraphIndex = idx
+              }
+              if (paragraphIndex === undefined) {
+                const snippet = raw.slice(0, 24)
+                const idx = paragraphs.findIndex((node) =>
+                  (paragraphTextOf(part, node.id) || '').includes(snippet),
+                )
+                if (idx >= 0) paragraphIndex = idx
+              }
+            }
+            selectionContext.value = {
+              text: raw.replace(/\s+/g, ' ').slice(0, 80),
+              paragraphIndex,
+            }
+            const selected = currentStyleParagraph()
+            if (selected && selected.text.length <= 12000 && raw.length <= 500) {
+              selectionContext.value.exact = { index:selected.index, paragraph:selected.text, text:raw }
+            }
+          } catch {
+            selectionContext.value = null
+          }
         }) || null
     },
     { flush: 'post' },
   )
 
-  onUnmounted(() => stopEditorChange?.())
+  onUnmounted(() => {
+    stopEditorChange?.()
+    stopSelectionChange?.()
+  })
 
   const current = computed(() =>
     documents.value.find((d) => d.id === documentId.value),
   )
-  const versions = computed(() =>
-    [...(current.value?.versions || [])].reverse(),
-  )
-  const pendingWork = computed(() => current.value?.pendingWork)
-  const historyGroups = computed(() => {
-    const meta = current.value
-    if (!meta?.savedVersions)
-      return groupHistory(meta?.versions || [], meta?.tasks || {})
-    return [...meta.savedVersions].reverse().flatMap((saved) => {
-      const version = meta.versions.find((v) => v.revision === saved.revision)
-      return version
-        ? [
-            {
-              id: `saved-${saved.revision}`,
-              versions: [
-                {
-                  ...version,
-                  summary:
-                    saved.summary +
-                    (saved.kind === 'partial' ? '（部分结果）' : ''),
-                },
-              ],
-            },
-          ]
-        : []
-    })
-  })
+  const pendingTask = computed(() => current.value?.activeTask)
+  const editingBlocked = computed(() => closingBlocked.value || pendingTask.value?.state === 'running')
+  const exportBlocked = computed(() => !documentId.value || saving.value || documentBusy.value ||
+    refreshingAfterTask.value || previewBehind.value || Boolean(dirty.value && editingBlocked.value))
 
-  async function savePartialResult() {
-    if (closingBlocked.value || dirty.value || !pendingWork.value) return
-    documentBusy.value = true
-    try {
-      await api(`/api/documents/${documentId.value}/publish`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ revision: revision.value }),
-      })
-      await refreshList()
-    } catch (error) {
-      errorMessage.value =
-        error instanceof Error ? error.message : '部分结果保存失败'
-    } finally {
-      documentBusy.value = false
-    }
-  }
   const chatLines = computed(
     () => messagesByDocument.value[documentId.value] || [],
   )
@@ -202,30 +223,27 @@ export function useStudioWorkspace() {
       return '文档正在同步预览，请稍后发送'
     if (saving.value) return '文档正在保存，请稍后发送'
     if (!documentId.value) return '请先打开或新建文档'
+    if (isBlankDraft.value) return '请先保存空白文稿，再发送校排要求'
     if (!backendReady.value)
-      return '后端能力未更新，请重启 npm run dev 后刷新页面'
-    if (!modelConfigured.value) return '尚未配置模型，可先输入需求'
+      return '服务需要更新，暂不能校排。'
     return ''
-  })
-  const saveLabel = computed(() => {
-    if (saving.value) return '正在保存'
-    if (previewBehind.value)
-      return `同步预览 · v${previewRevision.value} → v${revision.value}`
-    if (dirty.value) return '有未保存更改'
-    if (revision.value) return `已保存 · v${revision.value}`
-    return '本地工作台'
   })
 
   async function fetchDocument(id: string, preserveConversation = false) {
+    clearAgentCursor()
+    selectionContext.value = null
+    selectedTemplate.value = null
+    selectedSample.value = null
+    lastTemplateTask.value = null
     const meta = await api<DocumentMeta>(`/api/documents/${id}`)
-    const [file, checked, history] = await Promise.all([
+    // 编辑器只载入与元数据匹配的工作稿，避免把旧字节交给新修订的操作。
+    const [file, history] = await Promise.all([
       fetch(`/api/documents/${id}/file?revision=${meta.revision}`),
-      api<{ validation: Validation; sections: SectionInfo[] }>(
-        `/api/documents/${id}/validate?revision=${meta.revision}`,
-      ),
-      api<{ messages: ChatLine[] }>(`/api/documents/${id}/chat`),
+      api<{ messages: ChatLine[]; templateResult?: TemplateTaskResult | null }>(`/api/documents/${id}/chat`),
     ])
-    if (!file.ok) throw new Error('无法读取当前版本')
+    if (!file.ok) throw new Error('无法读取当前工作稿')
+    if (Number(file.headers.get('x-document-revision')) !== meta.revision)
+      throw new Error('工作稿已更新，请重新打开')
     const loadedBytes = await file.arrayBuffer()
     documentId.value = meta.id
     revision.value = meta.revision
@@ -233,55 +251,97 @@ export function useStudioWorkspace() {
     previewSyncFailed.value = false
     fileName.value = meta.name
     documentData.value = loadedBytes
+    styleCatalog.value = readStyleCatalog(loadedBytes)
     documentKey.value++
-    documents.value = documents.value.some((d) => d.id === meta.id)
-      ? documents.value.map((d) => (d.id === meta.id ? meta : d))
-      : [meta, ...documents.value]
+    updateMetadata(meta)
     dirty.value = false
-    formatValidation.value = checked.validation
-    sections.value = checked.sections || []
     if (!preserveConversation) messagesByDocument.value[id] = history.messages
+    lastTemplateTask.value = history.templateResult ?? null
     errorMessage.value = ''
   }
 
-  async function refreshMetadataOnly(id: string) {
-    const meta = await api<DocumentMeta>(`/api/documents/${id}`)
-    if (documentId.value !== id) return
-    revision.value = meta.revision
-    if (previewRevision.value !== meta.revision)
-      await syncPreview(id, meta.revision)
-    const checked = await api<{ validation: Validation; sections: SectionInfo[] }>(
-      `/api/documents/${id}/validate?revision=${meta.revision}`,
-    )
+  function updateMetadata(meta: DocumentMeta) {
     documents.value = documents.value.some((d) => d.id === meta.id)
       ? documents.value.map((d) => (d.id === meta.id ? meta : d))
       : [meta, ...documents.value]
-    formatValidation.value = checked.validation
-    sections.value = checked.sections || []
+    const last = lastTemplateTask.value
+    if (last && last.taskId !== meta.activeTask?.id && !(last.templateApplication.sample && last.state === 'complete' && last.currentRevision === meta.revision)) lastTemplateTask.value = null
+  }
+
+  async function refreshMetadataOnly(id: string) {
+    let meta = await api<DocumentMeta>(`/api/documents/${id}`)
+    if (documentId.value !== id) return
+    revision.value = Math.max(revision.value, meta.revision)
+    if (previewRevision.value < revision.value) await syncPreview(id, revision.value)
+    if (documentId.value !== id) return
+    updateMetadata(meta)
   }
 
   async function refreshList() {
-    documents.value = (
-      await api<{ documents: DocumentMeta[] }>('/api/documents')
-    ).documents
+    const list = await api<{ documents: DocumentMeta[]; unavailable?: { reason: 'legacy' | 'invalid' }[] }>('/api/documents')
+    documents.value = list.documents
+    unreadableDocumentCount.value = list.unavailable?.filter(doc => doc.reason === 'invalid').length ?? 0
   }
 
-  async function createDocument(name = '未命名文档.docx') {
-    if (!canLeaveDocument()) return
-    documentBusy.value = true
+  async function refreshTemplates() {
+    templatesLoading.value = true
     try {
-      const meta = await api<DocumentMeta>(
-        `/api/documents?name=${encodeURIComponent(name)}`,
-        { method: 'POST' },
-      )
-      await refreshList()
-      await fetchDocument(meta.id)
+      const list = (await api<{ templates: LayoutTemplate[] }>('/api/templates')).templates
+      layoutTemplates.value = list
+      if (selectedTemplate.value) {
+        selectedTemplate.value =
+          list.find((item) => item.id === selectedTemplate.value!.id) || null
+      }
+    } finally {
+      templatesLoading.value = false
+    }
+  }
+
+  function syncSavedTemplate(saved: LayoutTemplate) {
+    layoutTemplates.value = [
+      saved,
+      ...layoutTemplates.value.filter((item) => item.id !== saved.id),
+    ]
+    if (selectedTemplate.value?.id === saved.id) {
+      selectedTemplate.value = saved
+    }
+  }
+
+  function syncDeletedTemplate(id: string) {
+    layoutTemplates.value = layoutTemplates.value.filter((item) => item.id !== id)
+    if (selectedTemplate.value?.id === id) {
+      selectedTemplate.value = null
+    }
+  }
+
+  async function deleteDocument(id: string) {
+    if (!id || deletingId.value || aiBusy.value || saving.value) return false
+    deletingId.value = id
+    errorMessage.value = ''
+    try {
+      await api<{ id: string; deleted: boolean }>(`/api/documents/${id}`, {
+        method: 'DELETE',
+      })
+      documents.value = documents.value.filter((doc) => doc.id !== id)
+      if (documentId.value === id) finishClose()
+      return true
     } catch (error) {
       errorMessage.value =
-        error instanceof Error ? error.message : '新建文档失败'
+        error instanceof Error ? error.message : '删除文档失败'
+      return false
     } finally {
-      documentBusy.value = false
+      deletingId.value = ''
     }
+  }
+
+  function createDocument() {
+    if (!canLeaveDocument()) return
+    resetDocument()
+    const bytes = Uint8Array.from(createBlankDocumentBytes())
+    documentData.value = bytes.buffer
+    styleCatalog.value = readStyleCatalog(bytes)
+    fileName.value = '未命名文档.docx'
+    documentId.value = blankDraftId
   }
 
   async function openLocalFile(event: Event) {
@@ -325,6 +385,97 @@ export function useStudioWorkspace() {
     }
   }
 
+  async function launchFromHome(launchOptions: {
+    file?: File | null
+    prompt?: string
+    template?: LayoutTemplate | null
+    sampleFile?: File | null
+    onFileError: (slot: 'source' | 'reference', message: string) => void
+  }) {
+    if (!canLeaveDocument()) return false
+    const { file, prompt = '', template = null, sampleFile, onFileError } = launchOptions
+    if (sampleFile && !file) return false
+    const trimmedPrompt = prompt.trim()
+    if (
+      file &&
+      (!/\.docx$/i.test(file.name) ||
+        file.size > 20 * 1024 * 1024 ||
+        file.size === 0)
+    ) {
+      onFileError('source', '请选择非空且不超过 20 MB 的 DOCX 文档。')
+      return false
+    }
+    if (!file && !trimmedPrompt && !template) return false
+
+    documentBusy.value = true
+    errorMessage.value = ''
+    let fileStage: 'source' | 'reference' | null = sampleFile ? 'reference' : null
+    try {
+      const sample = sampleFile ? await api<SampleTemplate>(`/api/templates/extract-local-sample?name=${encodeURIComponent(sampleFile.name)}`, {
+        method: 'POST', headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+        body: sampleFile,
+      }) : null
+      if (sample && (!Number.isSafeInteger(sample.omitted) || !Object.keys(sample.rules || {}).length)) throw new Error('未取得本地样板规则，请检查服务版本或更换样板。')
+      fileStage = null
+      let meta: DocumentMeta
+      if (file && importedHomeFile?.file === file) {
+        meta = await api<DocumentMeta>(`/api/documents/${importedHomeFile.id}`)
+      } else if (file) {
+        fileStage = 'source'
+        meta = await api<DocumentMeta>(
+          `/api/documents?name=${encodeURIComponent(file.name)}`,
+          {
+            method: 'POST',
+            headers: {
+              'content-type':
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            },
+            body: await file.arrayBuffer(),
+          },
+        )
+        importedHomeFile = {file,id:meta.id}
+        fileStage = null
+      } else {
+        const derived = trimmedPrompt
+          .replace(/[\\/\x00-\x1f:*?"<>|]/g, '')
+          .replace(/\s+/g, ' ')
+          .slice(0, 18)
+          .trim()
+        const docName = derived ? `${derived}.docx` : '未命名文档.docx'
+        meta = await api<DocumentMeta>(
+          `/api/documents?name=${encodeURIComponent(docName)}`,
+          { method: 'POST' },
+        )
+      }
+
+      documentId.value = meta.id
+      fileName.value = meta.name
+      revision.value = meta.revision
+      previewRevision.value = meta.revision
+      documents.value = [meta, ...documents.value.filter((d) => d.id !== meta.id)]
+
+      await fetchDocument(meta.id)
+      importedHomeFile = null
+      documentBusy.value = false
+
+      if (trimmedPrompt || template || sample) {
+        chatInput.value = trimmedPrompt
+        selectedTemplate.value = template
+        selectedSample.value = sample
+        await nextTick()
+        void sendMessage()
+      }
+      return true
+    } catch (error) {
+      documentId.value = ''
+      const message = error instanceof Error ? error.message : '启动文稿任务失败'
+      if (fileStage) onFileError(fileStage, message)
+      else errorMessage.value = message
+      documentBusy.value = false
+      return false
+    }
+  }
+
   function markDirty() {
     if (documentId.value && !aiBusy.value && !refreshingAfterTask.value) {
       dirty.value = true
@@ -340,9 +491,17 @@ export function useStudioWorkspace() {
   }
 
   function closeDocument() {
-    if (!documentId.value || closingBlocked.value) return
-    if (dirty.value) {
-      closeDialog.value?.showModal()
+    if (!documentId.value) return
+    if (aiBusy.value || saving.value) {
+      errorMessage.value = aiBusy.value
+        ? '智能体正在处理文档，请先点击暂停后再关闭'
+        : '文档正在保存中，请稍候'
+      return
+    }
+    if (closingBlocked.value) return
+    switchAfterClose.value = null
+    if (dirty.value && closeDialog.value) {
+      if (!closeDialog.value.open) closeDialog.value.showModal()
       return
     }
     finishClose()
@@ -350,35 +509,54 @@ export function useStudioWorkspace() {
 
   function finishClose() {
     if (closingBlocked.value) return
-    closeDialog.value?.close()
+    if (closeDialog.value?.open) closeDialog.value.close()
+    const target = switchAfterClose.value
+    switchAfterClose.value = null
+    if (target) { void switchDocument(target, true); return }
+    resetDocument()
+    void refreshList().catch(() => {})
+  }
+
+  function resetDocument() {
     documentId.value = ''
     revision.value = 0
     previewRevision.value = 0
+    previewSyncFailed.value = false
     dirty.value = false
+    documentBusy.value = false
+    refreshingAfterTask.value = false
     documentData.value = 'blank'
+    styleCatalog.value = new Map()
     documentKey.value++
     fileName.value = '未打开文档'
-    sections.value = []
-    formatValidation.value = null
+    clearAgentCursor()
+    selectionContext.value = null
     chatInput.value = ''
+    selectedTemplate.value = null
+    selectedSample.value = null
+    lastTemplateTask.value = null
     activeTool.value = ''
     errorMessage.value = ''
-    pageSettingsOpen.value = false
     recentOpen.value = false
   }
 
   async function saveAndClose() {
-    await saveFile()
-    if (!dirty.value && !errorMessage.value) finishClose()
+    if (await saveFile()) finishClose()
   }
 
   async function discardChanges() {
-    if (
-      !dirty.value ||
-      closingBlocked.value ||
-      !window.confirm('放弃当前未保存的修改，恢复到最近保存的版本？')
-    )
+    if (!dirty.value || closingBlocked.value) return
+    const prompt = isBlankDraft.value
+      ? '放弃当前未保存的修改，恢复为空白文稿？'
+      : '放弃当前未保存的修改，重新加载已保存的工作稿？'
+    if (!window.confirm(prompt)) return
+    if (isBlankDraft.value) {
+      dirty.value = false
+      selectionContext.value = null
+      errorMessage.value = ''
+      documentKey.value++
       return
+    }
     documentBusy.value = true
     try {
       await fetchDocument(documentId.value, true)
@@ -390,12 +568,32 @@ export function useStudioWorkspace() {
     }
   }
 
-  async function switchDocument(id: string) {
-    if (id === documentId.value || !canLeaveDocument()) return
+  async function switchDocument(id: string, discard = false) {
+    if (id === documentId.value || closingBlocked.value) return
+    if (dirty.value && !discard && closeDialog.value) {
+      switchAfterClose.value = id
+      if (!closeDialog.value.open) closeDialog.value.showModal()
+      return
+    }
+    if (dirty.value && !discard) return
+    const wasHome = !documentId.value
+    const known = documents.value.find((doc) => doc.id === id)
+    if (wasHome && known) {
+      documentId.value = known.id
+      fileName.value = known.name
+      revision.value = known.revision
+      previewRevision.value = known.revision
+    }
     documentBusy.value = true
     try {
       await fetchDocument(id)
     } catch (error) {
+      if (wasHome) {
+        documentId.value = ''
+        fileName.value = '未打开文档'
+        revision.value = 0
+        previewRevision.value = 0
+      }
       errorMessage.value =
         error instanceof Error ? error.message : '文档切换失败'
     } finally {
@@ -409,230 +607,162 @@ export function useStudioWorkspace() {
       event.returnValue = ''
     }
   }
+  function onGlobalKeydown(event: KeyboardEvent) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      if (!documentId.value) return
+      if (options?.isDocumentViewActive && !options.isDocumentViewActive()) return
+      event.preventDefault()
+      if (needsSave.value && !editingBlocked.value) {
+        void saveFile()
+      }
+    }
+  }
   window.addEventListener('beforeunload', guardUnload)
-  onUnmounted(() => window.removeEventListener('beforeunload', guardUnload))
-
-  async function saveFile() {
-    if (
-      !documentId.value ||
-      !editorRef.value ||
-      saving.value ||
-      previewBehind.value
-    )
-      return false
-    const generation = editGeneration
-    saving.value = true
-    errorMessage.value = ''
-    try {
-      const bytes = await editorRef.value.save()
-      if (!bytes) throw new Error('编辑器没有返回文档内容')
-      const meta = await api<DocumentMeta>(
-        `/api/documents/${documentId.value}/file`,
-        {
-          method: 'PUT',
-          headers: {
-            'content-type':
-              'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            'x-document-revision': String(revision.value),
-          },
-          body: bytes,
-        },
-      )
-      revision.value = meta.revision
-      previewRevision.value = meta.revision
-      documents.value = documents.value.map((d) =>
-        d.id === meta.id ? meta : d,
-      )
-      dirty.value = editGeneration !== generation
-      formatValidation.value = meta.versions.at(-1)?.validation || null
-      const checked = await api<{ sections: SectionInfo[] }>(
-        `/api/documents/${documentId.value}/validate?revision=${meta.revision}`,
-      )
-      sections.value = checked.sections
-      return !dirty.value
-    } catch (error) {
-      errorMessage.value =
-        error instanceof Error ? error.message : '文档保存失败'
-      return false
-    } finally {
-      saving.value = false
-    }
-  }
-
-  async function exportFile() {
-    if (!documentId.value || closingBlocked.value || dirty.value) return
-    try {
-      const response = await fetch(`/api/documents/${documentId.value}/file?revision=${revision.value}`)
-      if (!response.ok || Number(response.headers.get('x-document-revision')) !== revision.value)
-        throw new Error('无法读取待导出的已保存文档')
-      const buffer = await response.arrayBuffer()
-      const url = URL.createObjectURL(
-        new Blob([buffer], {
-          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        }),
-      )
-      const link = document.createElement('a')
-      link.href = url
-      link.download = fileName.value
-      link.click()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-    } catch (error) {
-      errorMessage.value =
-        error instanceof Error ? error.message : 'DOCX 导出失败'
-    }
-  }
-
-  async function restoreVersion(target: number) {
-    if (!canLeaveDocument()) return
-    documentBusy.value = true
-    try {
-      const meta = await api<DocumentMeta>(
-        `/api/documents/${documentId.value}/restore`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ revision: revision.value, target }),
-        },
-      )
-      documents.value = documents.value.map((d) =>
-        d.id === meta.id ? meta : d,
-      )
-      await fetchDocument(meta.id)
-    } catch (error) {
-      errorMessage.value =
-        error instanceof Error ? error.message : '版本恢复失败'
-    } finally {
-      documentBusy.value = false
-    }
-  }
-
-  function twipsToMm(value: number) {
-    return Math.round(((value * 25.4) / 1440) * 10) / 10
-  }
-  function mmToTwips(value: number) {
-    return Math.round((value / 25.4) * 1440)
-  }
-
-  function openPageSettings() {
-    if (!sections.value.length || dirty.value || closingBlocked.value) return
-    sectionSelection.value = sections.value.length > 1 ? 'all' : '0'
-    loadSectionSettings(0)
-    pageSettingsOpen.value = true
-  }
-
-  watch(sectionSelection, (value) => {
-    if (pageSettingsOpen.value)
-      loadSectionSettings(value === 'all' ? 0 : Number(value))
+  window.addEventListener('keydown', onGlobalKeydown)
+  onUnmounted(() => {
+    window.removeEventListener('beforeunload', guardUnload)
+    window.removeEventListener('keydown', onGlobalKeydown)
   })
 
-  function loadSectionSettings(index: number) {
-    const section = sections.value[index]
-    if (!section) return
-    pageOrientation.value =
-      section.page?.orientation === 'landscape' ? 'landscape' : 'portrait'
-    pageWidthMm.value = twipsToMm(section.page?.widthTwips || 11906)
-    pageHeightMm.value = twipsToMm(section.page?.heightTwips || 16838)
-    pagePreset.value =
-      Math.abs(pageWidthMm.value - 210) < 1 &&
-      Math.abs(pageHeightMm.value - 297) < 1
-        ? 'A4'
-        : 'custom'
-    pageMarginsMm.value = {
-      top: twipsToMm(section.margins?.top || 0),
-      right: twipsToMm(section.margins?.right || 0),
-      bottom: twipsToMm(section.margins?.bottom || 0),
-      left: twipsToMm(section.margins?.left || 0),
-      gutter: twipsToMm(section.margins?.gutter || 0),
+  function currentStyleParagraph() {
+    const editor = editorRef.value?.getEditor() as DocxEditorInstance | undefined
+    const selection = editor?.snapshot().selection
+    if (!selection) return null
+    const part = editor?.surface?.session.part()
+    const root = part && bodyStoryRoot(part)
+    if (!root || !part || root.kind !== 'body') return null
+    const { from, to } = selection
+    const paragraphs = storyParagraphs(root)
+    const blocks = root.children.filter(node => ['paragraph','table','contentControl'].includes(node.kind))
+    function paragraphId(position: typeof from) {
+      if ('paraId' in position) {
+        const matches = paragraphs.filter(node => paraIdOf(node) === position.paraId || node.id === position.paraId)
+        return matches.length === 1 ? matches[0]!.id : null
+      }
+      if ('blockId' in position && typeof position.blockId === 'string') return position.blockId
+      if (position.container.part !== 'body' || position.path.length !== 1) return null
+      const node = blocks[position.path[0]!]
+      return node?.kind === 'paragraph' ? node.id : null
     }
+    const first = paragraphId(from)
+    if (!first || first !== paragraphId(to)) return null
+    const index = paragraphs.findIndex(node => node.id === first)
+    return index < 0 ? null : { index, text: paragraphTextOf(part, first) || '' }
   }
 
-  function setPagePreset(value: string) {
-    pagePreset.value = value
-    const sizes: Record<string, [number, number]> = {
-      A4: [210, 297],
-      Letter: [215.9, 279.4],
-      Legal: [215.9, 355.6],
+  async function commitStyleChange(path: 'format' | 'style-update', input: object, id: string, expected: number) {
+    if (isBlankDraft.value || documentId.value !== id || revision.value !== expected || editingBlocked.value || dirty.value) {
+      throw new Error('工作稿已变化，请保存后重新打开样式操作。')
     }
-    if (sizes[value]) [pageWidthMm.value, pageHeightMm.value] = sizes[value]
-  }
-
-  async function savePageSettings() {
-    if (
-      !documentId.value ||
-      !sections.value.length ||
-      dirty.value ||
-      closingBlocked.value
-    )
-      return
-    documentBusy.value = true
-    const sectionIndices =
-      sectionSelection.value === 'all'
-        ? sections.value.map((section) => section.index)
-        : [Number(sectionSelection.value)]
-    errorMessage.value = ''
+    refreshingAfterTask.value = true
     try {
-      await api(`/api/documents/${documentId.value}/format`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          revision: revision.value,
-          operations: [
-            {
-              scope: 'sections',
-              sectionIndices,
-              page: {
-                widthTwips: mmToTwips(
-                  pageOrientation.value === 'landscape'
-                    ? Math.max(pageWidthMm.value, pageHeightMm.value)
-                    : Math.min(pageWidthMm.value, pageHeightMm.value),
-                ),
-                heightTwips: mmToTwips(
-                  pageOrientation.value === 'landscape'
-                    ? Math.min(pageWidthMm.value, pageHeightMm.value)
-                    : Math.max(pageWidthMm.value, pageHeightMm.value),
-                ),
-                orientation: pageOrientation.value,
-              },
-              margins: Object.fromEntries(
-                Object.entries(pageMarginsMm.value).map(([key, value]) => [
-                  key,
-                  mmToTwips(value),
-                ]),
-              ),
-            },
-          ],
-        }),
+      const { document: meta } = await api<{ document: DocumentMeta }>(`/api/documents/${id}/${path}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ revision: expected, ...input }),
       })
-      pageSettingsOpen.value = false
-      await refreshList()
-      await fetchDocument(documentId.value)
-    } catch (error) {
-      errorMessage.value =
-        error instanceof Error ? error.message : '页面设置未能保存'
+      revision.value = meta.revision
+      updateMetadata(meta)
+      await syncPreview(id, meta.revision)
     } finally {
-      documentBusy.value = false
+      refreshingAfterTask.value = false
     }
+  }
+
+  async function readTemplateSource() {
+    if (!documentId.value || previewBehind.value || aiBusy.value) return null
+    if (isBlankDraft.value) return (await editorRef.value?.save()) ?? null
+    if (dirty.value && editorRef.value) {
+      const bytes = await editorRef.value.save()
+      if (bytes) return bytes
+    }
+    const response = await fetch(`/api/documents/${documentId.value}/file`)
+    if (!response.ok) throw new Error('无法读取当前工作文档')
+    return response.arrayBuffer()
   }
 
   function onComposerEnter(event: KeyboardEvent) {
-    if (event.isComposing) return
+    if (event.isComposing || event.keyCode === 229) return
     event.preventDefault()
     void sendMessage()
   }
 
+  function resumeTemplateTask(
+    decisions: TemplateDecision[],
+    pageDecision?: TemplatePageDecision,
+  ) {
+    if (lastTemplateTask.value) {
+      void runMessage({
+        resumeTemplate: { task: lastTemplateTask.value, decisions, pageDecision },
+      })
+    }
+  }
+
   async function sendMessage() {
-    const prompt = chatInput.value.trim()
-    if (!prompt || sendBlockedReason.value) return
+    await runMessage()
+  }
+
+  async function resumeTask() {
+    const id = pendingTask.value?.id
+    if (id) await runMessage({ resumeTaskId: id })
+  }
+
+  async function runMessage(runOptions?: {
+    resumeTaskId?: string
+    resumeTemplate?: {
+      task: TemplateTaskResult
+      decisions: TemplateDecision[]
+      pageDecision?: TemplatePageDecision
+    }
+  }) {
+    const resumeTaskId = runOptions?.resumeTaskId
+    const resumeTemplate = runOptions?.resumeTemplate
+    const template = resumeTemplate || resumeTaskId ? null : selectedTemplate.value
+    const sample = resumeTemplate || resumeTaskId || template ? null : selectedSample.value
+    const draft = chatInput.value.trim()
+    const prompt =
+      draft ||
+      (resumeTemplate
+        ? '继续此模板任务'
+        : resumeTaskId
+          ? '继续处理剩余要求'
+          : template || sample
+            ? '按模板排版'
+            : '')
+    if (!prompt || isBlankDraft.value) return
+    if (!modelConfigured.value) {
+      settingsOpen.value = true
+      return
+    }
+    if (sendBlockedReason.value) return
+    const activeSelection = selectionContext.value
+    if (template && activeSelection && activeSelection.paragraphIndex === undefined) {
+      errorMessage.value = '请重新选择可定位的正文段落，或取消选区后应用模板。'
+      return
+    }
     errorMessage.value = ''
+    clearAgentCursor()
     aiBusy.value = true
     if (dirty.value && !(await saveFile())) {
       aiBusy.value = false
       return
     }
     const targetDocId = documentId.value
+    let latestChangeTargets: number[] = []
+    let latestChangeSummary = ''
+    const wirePrompt =
+      activeSelection && !template && !sample && !resumeTemplate && !resumeTaskId
+        ? `[当前编辑器选区提示：${activeSelection.paragraphIndex !== undefined ? `段落索引 ${activeSelection.paragraphIndex}，` : ''}选中文字“${activeSelection.text}”。若以下要求针对当前选中内容，请优先作用于该范围；若明确针对全文，则按全文执行。]\n${prompt}`
+        : prompt
     messagesByDocument.value[targetDocId] ||= []
     const lines = messagesByDocument.value[targetDocId]!
-    lines.push({ role: 'user', text: prompt })
+    const templateLabel = sample ? {name:sample.name,version:1,sample:true} : template || resumeTemplate?.task.templateApplication
+    lines.push({
+      role: 'user',
+      text: prompt,
+      ...(templateLabel
+        ? { template: { name: templateLabel.name, version: templateLabel.version, sample: 'sample' in templateLabel && templateLabel.sample === true } }
+        : {}),
+    })
     const reply = reactive<ChatLine>({
       role: 'assistant',
       text: '',
@@ -641,43 +771,105 @@ export function useStudioWorkspace() {
     })
     lines.push(reply)
     chatInput.value = ''
+    selectionContext.value = null
     activeTool.value = ''
-    const controller = new AbortController()
-    abortController.value = controller
+
+    let firstCommitNoticeAt: number | undefined
+    let measuredFirstPreview = false
+    performance.clearMeasures('studio:first-saved-draft-loaded')
+    // 多个提交事件共享预览刷新队列，切换文档后旧队列停止刷新。
+    const queuePreview = createDraftRefreshQueue(
+      async () => {
+        const before = previewRevision.value
+        await syncPreview(targetDocId, revision.value)
+        if (!measuredFirstPreview && firstCommitNoticeAt !== undefined && documentId.value === targetDocId && previewRevision.value > before) {
+          measuredFirstPreview = true
+          performance.measure('studio:first-saved-draft-loaded', { start: firstCommitNoticeAt, end: performance.now() })
+        }
+      },
+      () => documentId.value === targetDocId && previewRevision.value < revision.value,
+    )
 
     try {
       const response = await fetch(`/api/documents/${targetDocId}/chat`, {
         method: 'POST',
-        signal: controller.signal,
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ message: prompt, revision: revision.value }),
+        body: JSON.stringify({
+          message: wirePrompt,
+          revision: revision.value,
+          ...(!template && !sample && !resumeTemplate && !resumeTaskId && activeSelection?.exact ? {selection:activeSelection.exact} : {}),
+          ...(sample ? {sampleTemplate:sample} : {}),
+          ...(resumeTaskId ? { resumeTaskId } : {}),
+          ...(template
+            ? {
+                template: {
+                  id: template.id,
+                  version: template.version,
+                  ...(activeSelection
+                    ? {
+                        paragraph: {
+                          index: activeSelection.paragraphIndex,
+                          text: activeSelection.text.slice(0, 500),
+                        },
+                      }
+                    : {}),
+                },
+              }
+            : {}),
+          ...(resumeTemplate
+            ? {
+                resumeTemplateTaskId: resumeTemplate.task.taskId,
+                templateDecisions: resumeTemplate.decisions,
+                templatePageDecision: resumeTemplate.pageDecision,
+              }
+            : {}),
+        }),
       })
+      if (response.ok && template) {
+        selectedTemplate.value = null
+        lastTemplateTask.value = null
+      } else if (!response.ok && (template || sample || resumeTemplate)) {
+        if (!chatInput.value) chatInput.value = draft
+        if (!selectionContext.value && template) selectionContext.value = activeSelection
+      }
 
       let completed = false
+      const updateReplyChecklist = (items: { id: string; label: string; state: string; reason?: string; question?: string }[]) => {
+        reply.steps = [
+          ...reply.steps!.filter(step => step.category !== 'checklist'),
+          ...items.map(item => ({
+            id: `requirement-${item.id}`,
+            label: item.label,
+            state: item.state,
+            category: 'checklist' as const,
+            detail: [...new Set([item.reason, item.question].filter(Boolean))].join('；'),
+          })),
+        ]
+      }
       const handleEvent = async (event: string, payload: any) => {
         if (event === 'status') {
+          if (payload.state === 'running' && sample) { selectedSample.value = null; lastTemplateTask.value = null }
           if (payload.message) reply.status = payload.message
           else if (payload.state === 'running') reply.status = '正在处理文档'
         }
-        if (event === 'text') {
-          reply.text += payload.delta
-          reply.status = '正在生成回复'
-        }
+        applyReplyTextEvent(reply, event, payload)
         if (event === 'tool') {
+          const label = payload.label || payload.name
           const step = reply.steps!.find((item) => item.id === payload.id)
-          if (step) step.state = payload.state
-          else
+          if (step) {
+            step.state = payload.state
+            step.label = label
+          } else {
             reply.steps!.push({
               id: payload.id,
-              label: payload.label || payload.name,
+              label,
               state: payload.state,
+              category: 'tool',
             })
-          activeTool.value =
-            payload.state === 'running' ? payload.label || payload.name : ''
+          }
+          activeTool.value = payload.state === 'running' ? label : ''
           reply.status =
-            payload.state === 'running'
-              ? payload.label || payload.name
-              : '正在等待模型继续处理'
+            payload.state === 'running' ? label : '正在等待模型继续处理'
         }
         if (event === 'plan' && Array.isArray(payload.steps)) {
           for (const planStep of payload.steps) {
@@ -689,92 +881,106 @@ export function useStudioWorkspace() {
                 : planStep.state === 'failed'
                   ? 'error'
                   : planStep.state
-            if (existing) existing.state = mappedState
-            else
+            if (existing) {
+              existing.state = mappedState
+              existing.label = planStep.label
+            } else {
               reply.steps!.push({
                 id,
                 label: planStep.label,
                 state: mappedState,
+                category: 'plan',
               })
-          }
-        }
-        if (event === 'checklist' && Array.isArray(payload.items)) {
-          const stateLabels: Record<string, string> = {
-            pending: '待处理',
-            awaitingVerification: '待核验',
-            needsDecision: '需要确认',
-            addressed: '已处理（非视觉验收）',
-            blocked: '受阻',
-            notApplicable: '不适用',
-          }
-          for (const item of payload.items) {
-            const id = `requirement-${item.id}`
-            const state = ['pending', 'awaitingVerification'].includes(
-              item.state,
-            )
-              ? 'pending'
-              : ['blocked', 'needsDecision'].includes(item.state)
-                ? 'error'
-                : 'complete'
-            const label = `${item.label} · ${stateLabels[item.state] || item.state}${item.reason ? `：${item.reason}` : ''}${item.question ? `；需确认：${item.question}` : ''}`
-            const existing = reply.steps!.find((s) => s.id === id)
-            if (existing) {
-              existing.state = state
-              existing.label = label
-            } else {
-              reply.steps!.push({ id, label, state })
             }
           }
         }
+        if (event === 'checklist' && Array.isArray(payload.items)) updateReplyChecklist(payload.items)
         if (
           event === 'document' &&
           payload.id === targetDocId &&
           payload.revision > revision.value
         ) {
+          firstCommitNoticeAt ??= performance.now()
           revision.value = payload.revision
-          try {
-            await syncPreview(targetDocId, payload.revision)
-          } catch {
-            previewSyncFailed.value = true
+          reply.savedChanges = true
+          reply.steps!.push({
+            id: `saved-${payload.revision}`,
+            label: '已保存修改',
+            detail: payload.summary || undefined,
+            state: 'complete',
+            category: 'save',
+          })
+          if (Array.isArray(payload.changeTargets) && payload.changeTargets.length) {
+            latestChangeTargets = payload.changeTargets
+            latestChangeSummary = payload.summary || ''
+          }
+          return queuePreview()
+            .then(() => {
+              if (
+                documentId.value === targetDocId &&
+                previewRevision.value === revision.value &&
+                latestChangeTargets.length
+              ) {
+                applyChangeTargetsToEditor(latestChangeTargets, latestChangeSummary)
+              }
+            })
+            .catch(() => {
+              previewSyncFailed.value = true
+            })
+        }
+        if (event === 'task_result') {
+          reply.savedChanges = Boolean(payload.committedRevisions?.length) || reply.savedChanges
+          if (Array.isArray(payload.checklist?.items)) updateReplyChecklist(payload.checklist.items)
+          if (!reply.taskNote && !payload.templateApplication && payload.state === 'partial' &&
+            !reply.steps?.some(step => step.category === 'checklist' && !['addressed', 'notApplicable', 'complete'].includes(step.state))) {
+            reply.taskNote = payload.guidance
           }
         }
-        if (event === 'task_result' && payload.state !== 'complete') {
-          const saved = (payload.committedRevisions || []).length
-          const suffix = `${saved ? '本次修改已保存，可在修改历史中查看本次任务。' : '本轮未提交修改。'}${payload.guidance || ''}`
-          if (suffix.trim()) {
-            reply.text += `${LF}${LF}${suffix}`
-          }
+        if (event === 'task_result' && payload.templateApplication) {
+          lastTemplateTask.value = payload
         }
         if (event === 'done') {
           completed = true
           reply.status =
-            payload.state === 'cancelled'
-              ? '已停止'
+            payload.state === 'paused'
+              ? '已暂停'
               : payload.state === 'partial'
-                ? '部分完成 · 查看任务清单'
-                : '对话结束'
+                ? '部分完成'
+                : lastTemplateTask.value?.templateApplication.rulesVerified &&
+                    (template || sample || resumeTemplate)
+                  ? '模板已应用'
+                  : reply.savedChanges ? '校排已完成' : '对话结束'
         }
         if (event === 'error') {
           throw new Error(payload.message)
         }
       }
-      await consumeEvents(response, createEditorEventHandler(handleEvent))
+      await consumeEvents(response, handleEvent)
       if (!completed) throw new Error('连接提前结束，未收到任务完成确认')
     } catch (error) {
-      if (controller.signal.aborted) {
-        reply.status = '已停止'
-      } else {
-        reply.status = '未完成'
-        errorMessage.value =
-          error instanceof Error ? error.message : 'AI 请求失败'
-        reply.text ||= errorMessage.value
-      }
+      reply.status = '未完成'
+      reply.taskNote = error instanceof Error ? error.message : '校排失败，请重试。'
     } finally {
+      // 回复结束后再读取宿主终态，确保任务状态和编辑器里的工作稿同步。
+      for (const step of reply.steps || []) {
+        if (step.state === 'running') step.state = reply.status === '已暂停' ? 'cancelled' : 'blocked'
+      }
       refreshingAfterTask.value = true
       aiBusy.value = false
       if (!dirty.value && targetDocId) {
         try {
           await refreshMetadataOnly(targetDocId)
+          if (
+            (template || sample || resumeTemplate) &&
+            !lastTemplateTask.value &&
+            documentId.value === targetDocId
+          ) {
+            const { result } = await api<{ result: TemplateTaskResult | null }>(
+              `/api/documents/${targetDocId}/task`,
+            )
+            if (result?.templateApplication) lastTemplateTask.value = result
+          }
+          await refreshList()
         } catch (error) {
           if (previewBehind.value) previewSyncFailed.value = true
           errorMessage.value =
@@ -782,8 +988,9 @@ export function useStudioWorkspace() {
         }
       }
       refreshingAfterTask.value = false
+      clearAgentCursor()
       activeTool.value = ''
-      abortController.value = null
+      pausing.value = false
     }
   }
 
@@ -817,14 +1024,15 @@ export function useStudioWorkspace() {
     }
   }
 
-  async function stopMessage() {
+  async function pauseTask() {
+    if (!aiBusy.value || pausing.value) return
+    pausing.value = true
     try {
-      await api(`/api/documents/${documentId.value}/cancel`, {
-        method: 'POST',
-      })
+      await api(`/api/documents/${documentId.value}/pause`, { method: 'POST' })
     } catch (error) {
+      pausing.value = false
       errorMessage.value =
-        error instanceof Error ? error.message : '停止请求失败'
+        error instanceof Error ? error.message : '暂停请求失败'
     }
   }
 
@@ -836,6 +1044,13 @@ export function useStudioWorkspace() {
       minute: '2-digit',
     })
   }
+
+  const { syncPreview, saveFile, exportFile, exporting } = createWorkspaceDocumentIO({
+    editorRef, documentId, fileName, revision, previewRevision, dirty, saving,
+    previewBehind, isBlankDraft, exportBlocked, pendingTask, errorMessage, styleCatalog,
+    previewSyncFailed, getEditGeneration: () => editGeneration, updateMetadata,
+    getEditorFrame: options?.getEditorFrame,
+  })
 
   onMounted(async () => {
     try {
@@ -855,123 +1070,102 @@ export function useStudioWorkspace() {
         'explicit-line-spacing',
         'latin-font-slot',
         'document-commit-events',
+        'single-working-document',
       ].every((capability) => health.capabilities?.includes(capability))
       if (!backendReady.value) {
-        errorMessage.value =
-          '当前后端尚未加载新版排版工具，请保存文档后重启 npm run dev，再刷新页面。'
+        errorMessage.value = '服务需要更新，暂不能校排。'
       }
       modelConfigured.value = health.modelConfigured
       modelName.value = settings.model
       modelBaseUrl.value = settings.baseUrl
-      await refreshList()
+      await Promise.all([refreshList(), refreshTemplates().catch(() => {})])
     } catch (error) {
       errorMessage.value =
         error instanceof Error ? error.message : '本地服务连接失败'
     }
   })
 
-  const tocNotice = ref('')
-
-  function runTocAction(action: 'insert' | 'entire' | 'pageNumbers') {
-    if (!documentId.value || closingBlocked.value) return
-    const editor = editorRef.value?.getEditor()
-    if (!editor) {
-      errorMessage.value = '文档尚未加载完成，请稍后再试。'
-      return
-    }
-    tocNotice.value = ''
-    errorMessage.value = ''
-    try {
-      if (action === 'insert' && !editor.getOutline().some(item => item.level < 3)) {
-        errorMessage.value = '请先为章节设置标题 1～3 样式，再插入目录。左侧规则识别结果不会自动写入标题样式。'
-        return
-      }
-      const command = action === 'insert'
-        ? { type: 'insertToc' as const }
-        : { type: 'refreshToc' as const, mode: action }
-      if (!editor.can(command).ok) {
-        errorMessage.value = action === 'insert'
-          ? '当前位置不能插入目录，请先将光标放在正文中的目录插入位置。'
-          : '请先点击文档中的正式目录，再选择更新。手工输入的目录文字不能作为目录域更新。'
-        return
-      }
-      const result = editor.exec(command)
-      if (!result.ok) throw new Error('编辑器未能完成目录操作，请检查当前位置后重试。')
-      tocNotice.value = action === 'insert'
-        ? '已插入目录（标题 1～3）。请检查结果并保存文档。'
-        : '目录更新命令已执行，请检查标题、页码和分页结果后保存。'
-    } catch (error) {
-      errorMessage.value = error instanceof Error ? error.message : '目录操作失败'
-    }
-  }
-
   return {
-    tocNotice,
-    runTocAction,
     navigationReady,
     editorRef,
     inputRef,
     documentData,
+    styleCatalog,
     documentKey,
     documents,
+    unreadableDocumentCount,
     documentId,
     fileName,
     revision,
+    previewRevision,
     dirty,
+    isBlankDraft,
+    needsSave,
     saving,
+    deletingId,
     aiBusy,
     documentBusy,
     refreshingAfterTask,
     modelConfigured,
     assistantOpen,
-    rightTab,
     recentOpen,
     settingsOpen,
-    pageSettingsOpen,
-    sections,
-    sectionSelection,
-    pagePreset,
-    pageWidthMm,
-    pageHeightMm,
-    pageOrientation,
-    pageMarginsMm,
     modelName,
     modelBaseUrl,
     modelApiKey,
     settingsSaving,
     errorMessage,
+    exporting,
     closeDialog,
     closingBlocked,
     chatInput,
+    switchAfterClose,
+    layoutTemplates,
+    templatesLoading,
+    selectedTemplate,
+    selectedSample,
+    lastTemplateTask,
+    resumeTemplateTask,
     activeTool,
+    agentCursorActive,
+    agentBlockId,
+    agentBlockIds,
+    agentSnippet,
+    agentActionText,
     previewSyncFailed,
     retryPreview,
-    formatValidation,
-    versions,
-    historyGroups,
-    pendingWork,
-    savePartialResult,
+    pendingTask,
+    editingBlocked,
+    resumeTask,
+    pausing,
+    selectionContext,
+    clearSelectionContext,
     chatLines,
     sendBlockedReason,
-    saveLabel,
     createDocument,
     openLocalFile,
     uploadDocument,
+    launchFromHome,
+    refreshList,
+    refreshTemplates,
+    syncSavedTemplate,
+    syncDeletedTemplate,
+    deleteDocument,
     closeDocument,
     finishClose,
     saveAndClose,
     discardChanges,
     switchDocument,
     saveFile,
+    readTemplateSource,
     exportFile,
-    restoreVersion,
-    openPageSettings,
-    setPagePreset,
-    savePageSettings,
+    exportBlocked,
+    currentStyleParagraph,
+    commitStyleChange,
     onComposerEnter,
     sendMessage,
     saveModelSettings,
-    stopMessage,
+    pauseTask,
     formatTime,
   }
 }

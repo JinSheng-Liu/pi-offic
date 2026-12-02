@@ -1,0 +1,240 @@
+/* 按原有级联顺序覆盖平板和手机布局。 */
+@media (max-width: 1024px) {
+  /* 平板与窄屏：目录列改为左侧滑出抽屉，把全部横向空间留给编辑器与对话区 */
+  .doc-workspace,
+  .doc-workspace.outline-hidden {
+    grid-template-columns: minmax(0, 1fr) var(--assistant-width, 320px);
+  }
+
+  .outline-drawer-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: rgba(20, 20, 19, 0.32);
+    backdrop-filter: blur(2px);
+    z-index: 48;
+  }
+
+  .doc-outline-pane {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(276px, 82vw);
+    z-index: 50;
+    box-shadow: var(--studio-shadow);
+    transform: translateX(0);
+    transition: transform 0.24s var(--ease-paper), opacity 0.2s ease;
+  }
+
+  .doc-workspace.outline-hidden .doc-outline-pane {
+    transform: translateX(-100%);
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .app-layout {
+    min-height: 0;
+  }
+
+  .app-layout.has-sidebar-rail-slot {
+    padding-left: 0;
+  }
+
+  /* 移动端侧边栏默认完全收起（0 占位），点击左上角图标以侧滑抽屉展开 */
+  .agent-sidebar.is-collapsed {
+    display: none;
+  }
+
+  .agent-sidebar [data-tooltip]::before {
+    display: none;
+  }
+
+  /* 首页移动端适配 */
+  .home-content.is-pure-center {
+    padding: 18px 14px 44px;
+  }
+
+  .home-hero-zone {
+    gap: 12px;
+  }
+
+  .home-hero-heading {
+    gap: 9px;
+    margin-bottom: 4px;
+  }
+
+  .home-hero-title {
+    font-size: 24px;
+  }
+
+
+  .home-composer-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .home-composer-right {
+    margin-left: auto;
+  }
+
+  .home-quick-actions {
+    gap: 6px;
+  }
+
+  .board-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .doc-cover-tray {
+    padding: 10px 10px 0;
+  }
+
+  .board-meta {
+    padding: 8px 10px 10px;
+  }
+
+  .board-name {
+    font-size: 12.5px;
+  }
+
+  .board-sub {
+    font-size: 11px;
+  }
+
+  /* 文档顶栏与单视图切换 */
+  .doc-topbar {
+    height: 48px;
+    flex: 0 0 48px;
+    padding: 0 10px;
+    gap: 6px;
+  }
+
+  .doc-topbar-left {
+    gap: 4px;
+  }
+
+  .doc-back-btn {
+    padding: 0 6px;
+  }
+
+  .doc-back-btn span {
+    display: none;
+  }
+
+  .doc-name-pill {
+    max-width: 100%;
+    font-size: 13px;
+    gap: 5px;
+  }
+
+  .doc-topbar-right {
+    gap: 5px;
+  }
+
+  .hide-on-mobile {
+    display: none !important;
+  }
+
+  .doc-workspace,
+  .doc-workspace.outline-hidden {
+    grid-template-columns: minmax(0, 1fr);
+    transition: none;
+  }
+
+  .doc-workspace.mobile-pane-editor .assistant-panel {
+    display: none;
+  }
+
+  .doc-workspace.mobile-pane-assistant .editor-stage {
+    display: none;
+  }
+
+  .assistant-panel {
+    border-left: 0;
+  }
+
+  .panel-header-integrated {
+    padding: 0 12px;
+  }
+
+  .agent-composer {
+    padding: 10px 12px 12px;
+  }
+
+  /* 模板选择浮层不越出手机视口 */
+  .template-picker-popover {
+    width: min(320px, calc(100vw - 28px));
+    max-width: calc(100vw - 28px);
+    left: 0;
+    right: auto;
+  }
+
+  .assistant-panel .template-picker-popover,
+  .template-picker-popover.is-downward {
+    left: auto;
+    right: 0;
+  }
+
+  /* 弹窗移动端适配 */
+  .workspace-dialog,
+  .close-document-dialog {
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+  }
+
+  .settings-dialog {
+    width: 100%;
+    padding: 18px;
+    gap: 14px;
+  }
+}
+
+@media (max-width: 420px) {
+  .hide-on-xs {
+    display: none;
+  }
+
+  .doc-save-btn {
+    padding: 0 8px;
+  }
+
+  .doc-rev-slot {
+    display: none;
+  }
+}
+
+@media (hover: none) {
+  .board-delete-btn,
+  .sidebar-doc-delete {
+    opacity: 0.85;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+.preview-outline {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+}
+.preview-outline .button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.preview-outline-note {
+  padding: 0 12px;
+  font-size: 12px;
+}

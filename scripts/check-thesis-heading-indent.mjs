@@ -1,19 +1,20 @@
 // Specific regression replay for the thesis, not a general tab normalization rule.
 import {readFile, writeFile, mkdir} from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import {readOoxmlDocument as readEditorDocument} from '../server/document/ooxml-reader.mjs'
+import {readOoxmlDocument} from '../server/document/ooxml-reader.mjs'
 import {format, unpack, digest} from '../server/engine.mjs'
 
-const input = 'data/validation/latin-font/论文_英文与缩进修正版.docx'
+const input = process.argv[2]
+assert.ok(input, '用法：node scripts/check-thesis-heading-indent.mjs <input.docx>')
 const folder = 'data/validation/heading-indent'
 const source = await readFile(input)
-const before = (readEditorDocument(source)).paragraphs
+const before = readOoxmlDocument(source).paragraphs
 const targets = before.flatMap((p, index) =>
   /^\t[^\s]/u.test(p.text) && /^Heading[23]$/.test(p.styleId) && p.firstLineIndent === 0 && [21,24].includes(p.leftIndent)
     ? [{index, left:p.leftIndent}] : [])
 assert.equal(targets.length, 12, 'Source document changed; inspect before replaying')
 const result = await format(source, targets.map(({index, left}) => ({scope:'indices', indices:[index], paragraph:{firstLineIndent:-left}})))
-const after = (readEditorDocument(result.bytes)).paragraphs
+const after = readOoxmlDocument(result.bytes).paragraphs
 assert.deepEqual(after.map(p=>p.text), before.map(p=>p.text))
 for (const {index, left} of targets) {
   assert.equal(after[index].leftIndent, left)

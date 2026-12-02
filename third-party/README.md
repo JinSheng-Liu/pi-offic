@@ -4,4 +4,4 @@
 - `src/components/ai-elements/task/`：从 [AI Elements Vue](https://github.com/vuepont/ai-elements-vue/tree/main/packages/elements/src/task) 按需引入；Apache-2.0，见 `ai-elements-vue.LICENSE`。本地修改包括导入路径及语义化列表项支持。
 - Kokonut UI 仅用于执行记录折叠、状态反馈的交互参考，未复制其 React 代码或演示进度逻辑。
 
-组件仅负责呈现。执行、取消、文档提交及核验继续由现有 Pi Runtime、服务端和编辑器完成。
+组件仅负责呈现。浏览器编辑器负责分页和手编；Pi 执行、取消及文档提交、核验由服务端负责。

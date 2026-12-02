@@ -4,14 +4,15 @@ import { join } from 'node:path'
 import { atomicReplace } from './atomic-replace.mjs'
 import { problem } from './document/package.mjs'
 import { lineSpacingKeys, paginationKeys, validateOperations } from './document/rules.mjs'
-import { legacyTemplateRuleLabels, structureRuleIds, templateRuleIds } from '../shared/layout-template-ranges.ts'
+import { validateTableAppearance } from './document/tables/native-table-borders.mjs'
+import { isFontOnlyTemplateRule, legacyTemplateRuleLabels, structureRuleIds, templateRuleIds } from '../shared/layout-template-ranges.ts'
 
 export const layoutTemplateSchema = 2
 
 function currentTemplate(template) {
   const rules = { ...template.rules }
   const legacyRules = { ...template.legacyRules }
-  for (const id of Object.keys(legacyTemplateRuleLabels)) {
+  for (const id of [...Object.keys(legacyTemplateRuleLabels), ...(template.schemaVersion === undefined || template.schemaVersion === 1 ? ['heading4'] : [])]) {
     if (!Object.hasOwn(rules, id)) continue
     legacyRules[id] = rules[id]
     delete rules[id]
@@ -47,7 +48,7 @@ function validateStructureRule(id, rule) {
       break
     case 'toc':
       fields(rule, ['levels'])
-      if (![1, 2, 3].includes(rule.levels)) throw problem('目录显示级数须为 1–3')
+      if (![1, 2, 3, 4].includes(rule.levels)) throw problem('目录显示级数须为 1–4')
       break
     case 'furniture':
       fields(rule, ['titlePage', 'evenAndOddHeaders', 'headerDistanceTwips', 'footerDistanceTwips'])
@@ -58,8 +59,9 @@ function validateStructureRule(id, rule) {
       validateOperations([{ scope: 'footerPageNumber', sectionIndices: [0], ...rule }])
       break
     case 'tableLayout':
-      fields(rule, ['fitWidth', 'threeLine'])
-      if (Object.values(rule).some(value => value !== true)) throw problem('请明确启用表格操作')
+      fields(rule, ['fitWidth', 'threeLine', 'appearance'])
+      if (['fitWidth','threeLine'].some(key=>rule[key]!==undefined && rule[key]!==true)) throw problem('请明确启用表格操作')
+      if (rule.appearance!==undefined) validateTableAppearance(rule.threeLine ? {...rule.appearance,preset:'threeLine'} : rule.appearance)
       break
   }
 }
@@ -72,7 +74,7 @@ export function validateTemplate(input) {
     if (structureRuleIds.includes(id)) {
       validateStructureRule(id, rule)
     } else if (id === 'page') {
-      fields(rule, ['page', 'margins'])
+      fields(rule, ['page', 'margins', 'columns'])
       if (Object.hasOwn(rule, 'page')) {
         fields(rule.page, ['widthTwips', 'heightTwips', 'orientation'])
         const { widthTwips, heightTwips, orientation } = rule.page
@@ -91,6 +93,7 @@ export function validateTemplate(input) {
       }
     } else {
       fields(rule, ['font', 'paragraph', 'preserveInlineEmphasis'])
+      if (isFontOnlyTemplateRule(id) && (rule.paragraph || rule.preserveInlineEmphasis)) throw problem('此范围仅支持字符格式')
       if (Object.hasOwn(rule, 'font')) {
         fields(rule.font, ['name', 'latinName', 'size', 'bold', 'italic', 'color', 'underline'])
         for (const key of ['name', 'latinName']) {
@@ -102,11 +105,11 @@ export function validateTemplate(input) {
       }
       if (Object.hasOwn(rule, 'paragraph')) {
         fields(rule.paragraph, [
-          'alignment', 'leftIndent', 'rightIndent', 'firstLineIndent', 'spaceBefore', 'spaceAfter',
+          'alignment', 'leftIndent', 'rightIndent', 'firstLineIndent', 'firstLineIndentChars', 'spaceBefore', 'spaceAfter',
           ...lineSpacingKeys, ...paginationKeys,
         ])
         for (const [key, value] of Object.entries(rule.paragraph)) {
-          const units = key === 'lineSpacingMultiple' ? 240 : 20
+          const units = { lineSpacingMultiple: 240, firstLineIndentChars: 100 }[key] ?? 20
           if (typeof value === 'number' && Math.abs(value * units - Math.round(value * units)) > 1e-8) {
             throw problem('段落数值超出 Word 支持的精度')
           }
@@ -119,7 +122,11 @@ export function validateTemplate(input) {
       validateOperations([{ scope: 'indices', indices: [0], font: rule.font, paragraph: rule.paragraph }])
     }
   }
-  return { name, rules }
+  const {frontMatterSource} = input
+  if (frontMatterSource !== undefined && (typeof frontMatterSource !== 'string' || !/^[a-f0-9]{64}$/u.test(frontMatterSource))) {
+    throw problem('样板版式来源无效，请重新上传',422)
+  }
+  return {name,rules,...(frontMatterSource && {frontMatterSource})}
 }
 
 export class LayoutTemplateStore {
@@ -159,6 +166,7 @@ export class LayoutTemplateStore {
       const previous = updating ? await this.requireVersion(id, version) : null
       const template = {
         ...data, id, schemaVersion: layoutTemplateSchema, version: (version ?? 0) + 1, updatedAt: new Date().toISOString(),
+        ...(!data.frontMatterSource && previous?.frontMatterSource && {frontMatterSource:previous.frontMatterSource}),
         ...(previous?.legacyRules ? { legacyRules: previous.legacyRules } : {}),
       }
       await mkdir(this.root, { recursive: true })

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { auditNumbering } from '../server/document/numbering-audit.mjs'
+import { auditNumbering } from '../server/document/directory/numbering-audit.mjs'
 
 test('numbering audit reports numbering gaps without mutation', () => {
   const data = { paragraphs: [{ index: 0, heading: 1, text: '第一章 绪论' }, { index: 1, heading: 2, text: '研究背景' }, { index: 2, heading: 2, text: '1.2 研究意义' }], captions: [{ index: 3, kind: 'figure', text: '图1 系统架构', numbering: 'manual-or-unverified', associationVerified: true }], elements: { lists: 2, equations: 1 } }

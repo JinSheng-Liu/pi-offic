@@ -1,9 +1,29 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {documentFixture,table} from './helpers/docx-fixture.mjs'
+import {documentFixture,paragraph,richParagraph,table} from './helpers/docx-fixture.mjs'
 import {zipSync,unzipSync} from 'fflate'
 import {format,inspect} from '../server/engine.mjs'
 import {xml,W} from '../server/document/package.mjs'
+import {readStructure} from '../server/document/structure-read.mjs'
+import {captionedTableOpenings,keepCaptionedTableOpenings} from '../server/document/tables/table-layout.mjs'
+
+test('captioned table pagination keeps declared header rows together without chaining data rows', () => {
+  const sample = table([['列标题'],['子标题'],['首条数据'],['后续数据']])
+    .replace(/<w:tr>.*?<\/w:tr><w:tr>.*?<\/w:tr>/u, rows =>
+      rows.replaceAll('<w:tr>', '<w:tr><w:trPr><w:tblHeader/></w:trPr>'))
+  const source = documentFixture(paragraph('表 1：分组明细') + sample +
+    richParagraph('表 2：独立明细','<w:keepNext w:val="0"/>') + table([['字段'],['数据']]))
+  const {data,mainDocument} = readStructure(source)
+  assert.deepEqual(captionedTableOpenings(mainDocument,data.captions).map(({firstDataRow})=>firstDataRow), [3,2])
+  const output = keepCaptionedTableOpenings(source,data,mainDocument)
+  const changed = readStructure(output)
+  const flags = changed.data.paragraphs.slice(0,8).map(p=>p.pagination.keepNext)
+  assert.deepEqual(flags,[true,true,true,null,null,false,true,null])
+  assert.equal(keepCaptionedTableOpenings(output,changed.data,changed.mainDocument),output)
+  const wrapped = sample.replace(/<w:tr>.*?<\/w:tr>/u,'<w:sdt><w:sdtContent>$&</w:sdtContent></w:sdt>')
+  const complex = readStructure(documentFixture(paragraph('表 1：分组明细') + wrapped))
+  assert.equal(captionedTableOpenings(complex.mainDocument,complex.data.captions)[0].firstDataRow,null)
+})
 
 test('automatic row height replaces residual height only on selected rows',async()=>{
   const parts=unzipSync(documentFixture(table([['字段','说明'],['编号','内容']])))

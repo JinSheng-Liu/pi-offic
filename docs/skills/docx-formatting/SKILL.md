@@ -41,20 +41,22 @@ description: 段落与字体：处理缩进、行距、中西文字体和标题�
 ## 执行流程
 
 - apply_formatting 必须携带读取所得 revision 和准确范围。
-- 整段角色优先scope=namedStyle：指定indices、styleName、font/paragraph；每步独立，可纳入格式计划。
+- 普通角色校排用 scope=indices 和 font/paragraph，保留原样式关联。只有用户明确要求「另存为样式“名称”」才创建 namedStyle 并用原名；不是设置或更新已有样式的替代。
 - 独立章节明确outlineLevel，非章节设10；局部强调用scope=text；用户明确原生标题样式时可设Heading1–Heading9。
 - 命名样式写入真实定义并关联段落；只清理指定属性，保留其他强调，不全局覆盖已有样式。
 - scope=text 使用一个段落索引、准确原文，重复文字指定 occurrence。
 - 段落单位为 pt，缩进与间距不得混用字符数或 twips。
-- 用户要求两字符缩进时，先确认字号和适用段落再换算数值。
+- 用户指定字符缩进时优先传 firstLineIndentChars；只有明确按磅设置时才使用 firstLineIndent。不要把两字符写成 2 磅。
 - 单个前导Tab且无既有制表位/缩进/编号的普通段落，可用leadingTabPosition设置文字起点；不等同首行缩进属性。
 - lineSpacing 是固定 pt，lineSpacingMultiple 是倍数，两者互斥。
 - 标题可与下段同页，不能给全部正文开启 keepNext 或 keepLines。
 
-- 全文多步骤请求优先execute_format_plan：一次声明完整的小批次清单，按章或对象提交并推送预览；结构转换须单独执行后重读。
+- 局部模式用 `apply_local_format`，只传当前修订。全文用 `apply_full_format` 提交角色规则；普通任务用 `apply_formatting`，需要分批时传 `batches`。结构转换须另行授权并在完成后重读。
+- 全文请求明确要求「各组签署栏保持同页」时，由宿主识别签署块并核验段落分页属性。保存稿的实际页位以目标办公软件为准。
+- 普通待办先登记，再以 `batches[].itemId` 关联具体格式批次（单批也可）。只关联已定位且能回读的操作，不用模型结论或其他批次的证据代替。
 - 计划audit只验收声明目标；failures和unsupported必须报告，不能代表自然语言要求无遗漏。
 
-- 段内标题使用scope=characterStyle、styleName、单段indices、准确text和font；保留正文段落样式，不改变大纲层级。
+- 段内标题默认用 scope=text；只有用户明确要求另存为具名字符样式才用 characterStyle。均保留正文段落样式和大纲层级。
 
 ## 验收要求
 
@@ -64,8 +66,8 @@ description: 段落与字体：处理缩进、行距、中西文字体和标题�
 - 有前导 Tab 时，数值正确不代表实际文字起点已经正确。
 - 确认标题层级没有误作用于目录条目或混排整段正文。
 - 检查邻近未指定区域，避免把局部请求扩大为全段或全文。
-- validate_document 的包检查不能代替本次属性逐项回读。
-- 最终标记已验证属性、未完成要求和待视觉确认项目。
+- 包检查不能代替当前稿的独立属性回读。
+- 最终简要报告已完成的修改，只列出用户明确要求但尚未完成或受阻的事项；不例行要求视觉确认。
 
 ## 案例与失败边界
 

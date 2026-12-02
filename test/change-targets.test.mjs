@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {committedParagraphTargets} from '../server/document/change-targets.mjs'
 
-test('named and character styles expose targets without requiring format replay', () => {
+test('committed named and character styles expose unique paragraph targets', () => {
   assert.deepEqual(committedParagraphTargets({operationReceipt:{operations:[
     {scope:'namedStyle',indices:[0,3]}, {scope:'characterStyle',indices:[3,5]},
   ]}}), [0,3,5])

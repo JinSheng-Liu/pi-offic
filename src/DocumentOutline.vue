@@ -7,7 +7,6 @@ defineProps<{ fileName: string }>()
 const editor = useDocxEditor()
 const loading = useEditorState(state => state.isLoading)
 const items = ref<OutlineItem[]>([])
-const source = ref<'native' | 'rules'>('native')
 const collapsed = ref(new Set<string>())
 const activeId = ref('')
 const notice = ref('')
@@ -79,10 +78,8 @@ function refreshOutline() {
   notice.value = ''
   const native = editor.value.getOutline()
   if (native.length) {
-    source.value = 'native'
     items.value = native.map(item => ({ ...item }))
   } else {
-    source.value = 'rules'
     const paragraphs = editor.value.query({ type: 'paragraphs' })
     const candidates = paragraphs.flatMap((paragraph, index) => {
       const level = recognizeHeading(paragraph.text)
@@ -150,16 +147,9 @@ onUnmounted(() => {
 
 <template>
   <nav class="document-outline" aria-label="文档大纲">
-    <header>
-      <h2>文档大纲</h2>
-      <p class="outline-file" :title="fileName">{{ fileName }}</p>
-    </header>
-    <p v-if="items.length" class="outline-source">
-      {{ source === 'native' ? '文档原生标题' : '智能识别 · 规则识别，未修改文档' }}
-    </p>
     <p v-if="loading && !items.length" class="outline-empty" role="status">正在读取文档结构…</p>
     <p v-else-if="!items.length" class="outline-empty">
-      暂无可识别的标题。设置标题样式后会自动显示；普通正文不会按字体大小或页数生成目录。
+      暂无标题
     </p>
     <ul v-else class="outline-list">
       <li
@@ -222,16 +212,6 @@ h2 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.outline-source {
-  margin: 10px 16px 4px;
-  padding: 3px 8px;
-  font-size: 11px;
-  color: var(--studio-muted);
-  background: var(--studio-surface);
-  border: 1px solid var(--studio-border);
-  border-radius: 6px;
-  align-self: flex-start;
 }
 .outline-list {
   flex: 1;

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { formatHeaderFooter } from '../server/document/header-footer.mjs'
+import { formatHeaderFooter } from '../server/document/sections/header-footer.mjs'
 import { createBlankDocument } from '../server/document/blank.mjs'
 import { openWordParts, internalStoryPath, R } from '../server/document/word-parts.mjs'
 import { zipSync } from 'fflate'

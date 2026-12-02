@@ -1,135 +1,103 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp,readdir,rm} from 'node:fs/promises'
-import {tmpdir} from 'node:os'
-import {join} from 'node:path'
-import {DocumentStore} from '../server/store.mjs'
-import {groupHistory} from '../src/lib/history.ts'
-import {executeFormatPlan} from '../server/document/format-plan.mjs'
-test('task checkpoints group persistently while manual saves and restores remain separate',async()=>{
- const root=await mkdtemp(join(tmpdir(),'history-'))
- try{
- const store=new DocumentStore(root),doc=await store.create('历史.docx'),events=[]
- store.onCommit(e=>events.push(e))
- const task={id:'task-a',summary:'排版',startRevision:1,startedAt:new Date().toISOString()}
- const plan=await store.withTask(task,()=>executeFormatPlan(store,doc.id,1,[{label:'字体',operations:[{scope:'all',font:{size:14}}]},{label:'对齐',operations:[{scope:'all',paragraph:{alignment:'Centered'}}]}]))
- assert.equal(plan.currentRevision,3);assert.equal(events.length,2)
- const files=()=>readdir(store.folder(doc.id))
- assert.deepEqual((await files()).filter(name=>name.endsWith('.docx')).sort(),['original.docx','working.docx'])
- assert.equal((await store.readSnapshot(doc.id)).revision,3)
- assert.ok((await store.bytes(doc.id,2)).length)
- await store.finishTask(doc.id,task,{conversationState:'complete',plans:[plan],finishedAt:new Date().toISOString()})
- let meta=await new DocumentStore(root).metadata(doc.id),groups=groupHistory(meta.versions,meta.tasks)
- assert.equal(groups.length,2);assert.equal(groups[0].versions.length,2);assert.equal(groups[0].task.state,'finished')
- assert.equal(groups[0].versions[0].task.stepLabel,'对齐')
- assert.equal((await files()).filter(name=>name.endsWith('.docx')).length,2)
- assert.equal((await files()).filter(name=>name.startsWith('agent-working-')).length,0)
- await store.save(doc.id,3,await store.bytes(doc.id))
- await store.restore(doc.id,3,1)
- meta=await store.metadata(doc.id);assert.equal(meta.revision,4)
- assert.equal(groupHistory(meta.versions,meta.tasks).length,3)
- assert.equal(meta.versions[3].task,undefined)
- assert.equal(meta.savedVersions.length,3)
- }finally{await rm(root,{recursive:true,force:true})}
-})
-test('legacy revisions stay separate and unrelated tasks never merge by time',()=>{
- const v=(revision,task)=>({revision,time:'same',summary:'test',validation:{},task})
- assert.equal(groupHistory([v(1),v(2),v(3)]).length,3)
- assert.equal(groupHistory([v(1,{id:'a'}),v(2,{id:'b'})]).length,2)
-})
-test('partial and cancelled tasks retain checkpoints; zero-write requests add no history',async()=>{
- const root=await mkdtemp(join(tmpdir(),'history-status-'))
- try{
- const store=new DocumentStore(root),doc=await store.create('状态.docx')
- const task={id:'partial',summary:'测试',startRevision:1,startedAt:new Date().toISOString()}
- const plan=await store.withTask(task,()=>executeFormatPlan(store,doc.id,1,[{label:'成功',operations:[{scope:'all',font:{size:14}}]},{label:'失败',operations:[{scope:'indices',indices:[999],font:{size:14}}]}]))
- await store.finishTask(doc.id,task,{conversationState:'complete',plans:[plan],finishedAt:new Date().toISOString()})
- assert.equal((await store.metadata(doc.id)).tasks.partial.state,'partial')
- await store.finishTask(doc.id,task,{conversationState:'cancelled',plans:[plan],finishedAt:new Date().toISOString()})
- assert.equal((await store.metadata(doc.id)).tasks.partial.state,'cancelled')
- await store.finishTask(doc.id,{...task,id:'empty'},{conversationState:'failed',plans:[]})
- const meta=await store.metadata(doc.id)
- assert.equal(meta.tasks.empty,undefined);assert.equal(meta.revision,2)
- }finally{await rm(root,{recursive:true,force:true})}
-})
+import { mkdtemp, readdir, rm, readFile, writeFile, mkdir, rename } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DocumentStore } from '../server/store.mjs'
+import { digest } from '../server/document/package.mjs'
+import { paragraphDocument } from './helpers/docx-fixture.mjs'
 
-
-test('partial work is published only on explicit save and publishing is idempotently refused', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'saved-version-'))
+async function fixture(run) {
+  const root = await mkdtemp(join(tmpdir(), 'single-draft-'))
   try {
     const store = new DocumentStore(root)
-    const doc = await store.create('测试.docx')
-    const task = { id: 'partial-save', summary: '排版', startRevision: 1 }
-    await store.withTask(task, () => store.apply(doc.id, 1, [{ scope: 'all', font: { size: 14 } }]))
-    await store.finishTask(doc.id, task, { conversationState: 'cancelled' })
-    let meta = await store.metadata(doc.id)
-    assert.equal(meta.savedVersions.length, 1)
-    assert.equal(meta.pendingWork.startRevision, 1)
-    const restarted = new DocumentStore(root)
-    assert.equal((await restarted.readSnapshot(doc.id)).revision, 2)
-    assert.equal((await readdir(store.folder(doc.id))).filter(name => name.endsWith('.docx')).length, 2)
-    meta = await store.publishPartial(doc.id, 2)
-    assert.equal(meta.savedVersions.length, 2)
-    assert.equal(meta.savedVersions[1].kind, 'partial')
-    assert.equal(meta.pendingWork, null)
-    assert.equal((await readdir(store.folder(doc.id))).filter(name => name.endsWith('.docx')).length, 2)
-    assert.equal((await readdir(store.folder(doc.id))).filter(name => name.startsWith('agent-working-')).length, 0)
-    await assert.rejects(() => store.publishPartial(doc.id, 2), /没有待保存/)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
+    const doc = await store.create('任务.docx', paragraphDocument(['正文']))
+    await run(store, doc, root, store.folder(doc.id))
+  } finally { await rm(root, { recursive:true, force:true }) }
+}
+const task = {id:'task-a', summary:'排版'}
+const apply = (store, id, revision, size) => store.withTask(task, () => store.apply(id,revision,[{scope:'indices',indices:[0],font:{size}}]))
+const settledFiles = ['metadata.json','working.docx']
 
-test('failed structural audit keeps the task revision pending despite a closed checklist', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'history-structural-audit-'))
-  try {
-    const store = new DocumentStore(root)
-    const doc = await store.create('目录校排.docx')
-    const task = { id: 'toc-task', summary: '校排目录', startRevision: 1 }
-    await store.withTask(task, () => store.apply(doc.id, 1, [{ scope: 'all', font: { size: 14 } }]))
-    const result = {
-      state: 'partial',
-      conversationState: 'complete',
-      structuralAudit: [{ id: 'toc', passed: false }],
-      checklist: { items: [{ id: 'toc', state: 'addressed' }], stopReason: 'scope-addressed' },
+test('a paused task resumes against its one temporary baseline; finishing releases it', () => fixture(async (store,{id},root,folder) => {
+  const original = await store.bytes(id,1)
+  await store.beginTask(id,1,task)
+  assert.deepEqual((await readdir(folder)).sort(),settledFiles)
+  await apply(store,id,1,14)
+  const firstDownload = await store.bytes(id,2)
+  await store.finishTask(id,task,{conversationState:'paused'})
+  const restarted = new DocumentStore(root)
+  assert.deepEqual(await restarted.taskStartBytes(await restarted.metadata(id),task.id),original)
+  await restarted.beginTask(id,2,task,true)
+  await apply(restarted,id,2,16)
+  await restarted.finishTask(id,task,{conversationState:'complete',state:'complete',currentRevision:3})
+  assert.equal((await restarted.metadata(id)).activeTask,null)
+  await assert.rejects(()=>restarted.bytes(id,2),{status:409})
+  assert.notDeepEqual(await restarted.bytes(id,3),firstDownload)
+  assert.deepEqual((await readdir(folder)).sort(),settledFiles)
+}))
+
+test('manual save after pause keeps the new current file and invalidates the old task', () => fixture(async (store,{id},root,folder) => {
+  await store.beginTask(id,1,task)
+  await assert.rejects(()=>store.save(id,1,paragraphDocument(['不能抢占'])),{status:409})
+  await apply(store,id,1,14)
+  await store.finishTask(id,task,{conversationState:'failed'})
+  const newDraft = Buffer.from(paragraphDocument(['后来手编']))
+  const reopened = new DocumentStore(root)
+  assert.equal((await reopened.save(id,2,newDraft)).activeTask,null)
+  await assert.rejects(()=>reopened.beginTask(id,3,task,true),{status:409})
+  assert.deepEqual(await reopened.bytes(id,3),newDraft)
+  assert.deepEqual((await readdir(folder)).sort(),settledFiles)
+}))
+
+test('failed staging leaves the last committed bytes and metadata untouched', () => fixture(async (store,{id},root,folder) => {
+  const before = await store.bytes(id,1)
+  await mkdir(join(folder,'.working-commit.json')) // Force the journal publication to fail before document replacement.
+  await assert.rejects(()=>store.save(id,1,paragraphDocument(['不该提交'])))
+  assert.deepEqual(await readFile(join(folder,'working.docx')),before)
+  await rm(join(folder,'.working-commit.json'),{recursive:true})
+  const reopened = new DocumentStore(root)
+  assert.deepEqual(await reopened.bytes(id,1),before)
+  assert.deepEqual((await readdir(folder)).sort(),settledFiles)
+}))
+
+for (const phase of ['before-replace','after-replace','after-metadata','unknown']) {
+  test(`restart reconciles working commit: ${phase}`, () => fixture(async (store,meta,root,folder) => {
+    const oldBytes = await store.bytes(meta.id,1)
+    const newBytes = Buffer.from(paragraphDocument(['下一份已验证候选稿']))
+    const next = {...meta, revision:2, current:{...meta.current,hash:digest(newBytes)}}
+    await writeFile(join(folder,'.working-next'),newBytes)
+    await writeFile(join(folder,'.metadata-next'),JSON.stringify(next,null,2))
+    await writeFile(join(folder,'.working-commit.json'),JSON.stringify({before:meta.current.hash,next}))
+    if (phase !== 'before-replace') await rename(join(folder,'.working-next'),join(folder,'working.docx'))
+    if (phase === 'unknown') await writeFile(join(folder,'working.docx'),'unknown bytes')
+    if (phase === 'after-metadata') await rename(join(folder,'.metadata-next'),join(folder,'metadata.json'))
+    const reopened = new DocumentStore(root)
+    if (phase === 'unknown') {
+      await assert.rejects(()=>reopened.bytes(meta.id),{status:422})
+      assert.equal(await readFile(join(folder,'working.docx'),'utf8'),'unknown bytes')
+      return
     }
+    const expected = phase === 'before-replace' ? 1 : 2
+    const snapshots = await Promise.all(Array.from({length:4},()=>reopened.readSnapshot(meta.id,expected)))
+    for (const snapshot of snapshots) assert.deepEqual(snapshot.bytes,expected===1 ? oldBytes : newBytes)
+    assert.deepEqual((await readdir(folder)).sort(),settledFiles)
+  }))
+}
 
-    await store.finishTask(doc.id, task, result)
+test('missing or damaged working file is rejected, never silently rebuilt from a task baseline', () => fixture(async (store,{id},root,folder) => {
+  await store.beginTask(id,1,task)
+  await apply(store,id,1,14)
+  await rm(join(folder,'working.docx'))
+  await assert.rejects(()=>store.bytes(id),{status:422})
+  assert.ok((await readdir(folder)).includes('.task-baseline'))
+}))
 
-    const meta = await store.metadata(doc.id)
-    assert.equal(meta.tasks[task.id].state, 'partial')
-    assert.deepEqual(meta.savedVersions.map(version => version.revision), [1])
-    assert.equal(meta.pendingWork.taskId, task.id)
-    assert.equal(meta.pendingWork.revision, 2)
-    assert.ok((await store.bytes(doc.id, 2)).length > 0)
-  } finally {
-    await rm(root, { recursive: true, force: true })
+test('restart clears orphan staging files without exposing a candidate as the current draft', () => fixture(async (store,{id},root,folder) => {
+  const before = await store.bytes(id,1)
+  for (const name of ['.working-next','.metadata-next','.working-commit.json.tmp','.task-baseline.tmp','metadata.json.tmp']) {
+    await writeFile(join(folder,name),'interrupted staging')
   }
-})
-
-test('failed working snapshot publication preserves the previous readable draft', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'working-snapshot-failure-'))
-  try {
-    const store = new DocumentStore(root)
-    const doc = await store.create('工作稿.docx')
-    const task = { id: 'interrupted', summary: '排版', startRevision: 1 }
-    const change = (instance, revision, size) => instance.withTask(task, () =>
-      instance.apply(doc.id, revision, [{ scope: 'all', font: { size } }]))
-    await change(store, 1, 14)
-    const oldDraft = await store.bytes(doc.id, 2)
-    store.atomicMetadata = async () => { throw new Error('写入元数据失败') }
-    await assert.rejects(change(store, 2, 15), /元数据失败/)
-
-    const restarted = new DocumentStore(root)
-    assert.equal((await restarted.metadata(doc.id)).revision, 2)
-    assert.deepEqual(await restarted.bytes(doc.id, 2), oldDraft)
-    for (let revision = 2; revision <= 6; revision++) await change(restarted, revision, 14 + revision)
-    const files = await readdir(restarted.folder(doc.id))
-    assert.deepEqual(files.filter(name => name.endsWith('.docx')).sort(), ['original.docx','working.docx'])
-    assert.equal(files.filter(name => name.startsWith('agent-working-')).length, 0)
-    assert.ok((await restarted.bytes(doc.id, 2)).length)
-    assert.equal((await restarted.readSnapshot(doc.id)).revision, 7)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
+  assert.deepEqual(await new DocumentStore(root).bytes(id,1),before)
+  assert.deepEqual((await readdir(folder)).sort(),settledFiles)
+}))

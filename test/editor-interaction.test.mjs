@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {blockBusyEditorInput} from '../src/lib/editor-interaction.ts'
+import {blockBusyEditorInput, isComposerEnter, templatePickerKey} from '../src/lib/editor-interaction.ts'
 function event(type,props={}) {
  const e=new Event(type,{cancelable:true})
  for(const [key,value] of Object.entries(props))Object.defineProperty(e,key,{value})
@@ -26,4 +26,18 @@ test('busy toolbar events cannot reach subsequent command handlers', () => {
   const click = event('click', { target: { closest: () => ({}) } })
   target.dispatchEvent(click)
   assert.equal(executed, false)
+})
+
+test('template keyboard navigation wraps without intercepting composition or line breaks',()=>{
+ assert.equal(templatePickerKey(event('keydown',{key:'ArrowDown'}),2,3),0)
+ assert.equal(templatePickerKey(event('keydown',{key:'ArrowUp'}),0,3),2)
+ const enter=event('keydown',{key:'Enter'})
+ assert.equal(isComposerEnter(enter),true)
+ assert.equal(templatePickerKey(enter,0,3),'select')
+ assert.equal(templatePickerKey(enter,0,0),null)
+ for(const props of [{isComposing:true},{keyCode:229},{shiftKey:true}]) {
+   const key=event('keydown',{key:'Enter',...props})
+   assert.equal(isComposerEnter(key),false)
+   assert.equal(templatePickerKey(key,0,3),null)
+ }
 })

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, readFile, writeFile, access } from 'node:fs/promises'
+import { mkdtemp, rm, access } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildDocumentPreview } from '../server/document/preview.mjs'
@@ -33,8 +33,8 @@ test('buildDocumentPreview extracts title, body lines, counts and orientation', 
   assert.ok(preview.charCount > 40)
 })
 
-test('DocumentStore persists preview on create and lazily hydrates legacy metadata on list', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'pi-docx-preview-'))
+test('DocumentStore lists the saved document summary and removes the workspace on request', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pi-document-summary-'))
   try {
     const store = new DocumentStore(dir)
     const created = await store.create('测试空白.docx')
@@ -42,13 +42,7 @@ test('DocumentStore persists preview on create and lazily hydrates legacy metada
     assert.equal(created.preview.revision, 1)
     assert.equal(created.preview.orientation, 'portrait')
 
-    // 模拟旧版本磁盘 metadata 没有 preview 字段
-    const metaPath = join(dir, created.id, 'metadata.json')
-    const raw = JSON.parse(await readFile(metaPath, 'utf8'))
-    delete raw.preview
-    await writeFile(metaPath, JSON.stringify(raw, null, 2), 'utf8')
-
-    const listed = await store.list()
+    const { documents: listed } = await store.list()
     assert.equal(listed.length, 1)
     assert.ok(listed[0].preview)
     assert.equal(listed[0].preview.revision, 1)
@@ -56,7 +50,7 @@ test('DocumentStore persists preview on create and lazily hydrates legacy metada
     const removed = await store.remove(created.id)
     assert.deepEqual(removed, { id: created.id, deleted: true })
     await assert.rejects(() => access(join(dir, created.id)), { code: 'ENOENT' })
-    assert.equal((await store.list()).length, 0)
+    assert.equal((await store.list()).documents.length, 0)
     await assert.rejects(() => store.remove(created.id), (err) => err?.status === 404)
   } finally {
     await rm(dir, { recursive: true, force: true })

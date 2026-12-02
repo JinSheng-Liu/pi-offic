@@ -1,33 +1,29 @@
-import { applyThreeLineTableOOXML, prepareThreeLineTable, protectThreeLineTableWrite, validateThreeLineTable } from './native-table-borders.mjs'
-import { prepareNativeToc, writeNativeToc, validateNativeToc } from './native-toc.mjs'
-import { inspect } from './structure.mjs'
-
-export async function executeThreeLineTable(store, id, { revision, tableIndex }, signal) {
-  return store.exclusive(id, revision, async meta => {
-    signal?.throwIfAborted()
-    const source = await store.bytes(id, revision)
-    const prepared = prepareThreeLineTable(source, tableIndex)
-    const method = 'OOXML 三线表'
-    const output = applyThreeLineTableOOXML(prepared.bytes, tableIndex)
-    signal?.throwIfAborted()
-    const validation = validateThreeLineTable(prepared.bytes, output, tableIndex)
-    protectThreeLineTableWrite(prepared.bytes, output, tableIndex)
-    validation.checks.push(`处理方式：${method}`)
-    const document = await store.commit(meta, output, '设置三线表', validation, store.taskContext.getStore())
-    return { revision: document.revision, tableIndex, method, validation, visualVerified: false }
-  })
-}
+import { prepareNativeToc, writeNativeToc, validateNativeToc } from './directory/native-toc.mjs'
+import { inspectStructure } from './structure-read.mjs'
+import { sameDocumentParts } from './package.mjs'
+import { hasNativeToc } from './directory/toc-layout.mjs'
+import { refreshLinkedTocPages } from './directory/linked-toc-pages.mjs'
 
 export async function executeNativeToc(store, id, args, signal) {
   return store.exclusive(id, args.revision, async meta => {
     signal?.throwIfAborted()
+    store.assertWritable(meta)
     const source = await store.bytes(id, args.revision)
-    const prepared = await prepareNativeToc(source, args)
-    const output = writeNativeToc(prepared, signal)
+    const { bytes:output, validation } = await computeTocRefresh(source, args, signal)
+    const receipt = {nativeToc:validation.directory.nativeField,directory:validation.directory,pageNumbersUpdated:false,validation,visualVerified:false}
+    if (sameDocumentParts(source,output)) return {...receipt,revision:args.revision,writeOutcome:'unchanged'}
+    inspectStructure(output)
     signal?.throwIfAborted()
-    const validation = validateNativeToc(prepared.bytes, output, prepared.headings, args.levels)
-    await inspect(output)
-    const document = await store.commit(meta, output, '原生目录生成或更新', validation, store.taskContext.getStore())
-    return { revision: document.revision, nativeToc: true, pageNumbersUpdated: false, validation, visualVerified: false }
+    const document = await store.commit(meta, output, receipt.nativeToc?'原生目录生成或更新':'现有目录页码域绑定', validation, store.taskContext.getStore())
+    return {...receipt,revision:document.revision}
   })
+}
+
+export async function computeTocRefresh(source, args, signal, trackedParagraphs = []) {
+  if (args.mode === 'refresh' && !hasNativeToc(source)) return refreshLinkedTocPages(source, args.levels, signal, trackedParagraphs)
+  const prepared = await prepareNativeToc(source, args)
+  const bytes = writeNativeToc(prepared, signal)
+  signal?.throwIfAborted()
+  const {paragraphIndices, ...validation} = validateNativeToc(prepared.bytes, bytes, prepared.headings, args.levels, trackedParagraphs)
+  return {bytes,validation,paragraphIndices}
 }

@@ -11,7 +11,7 @@ description: 目录与分节：保护原生目录域、页面设置、页眉页�
 - 目录文本、目录域和标题大纲不是同一结构。
 - 不通过新增静态目录替代用户的原生目录域。
 - 分节页面参数与普通段落参数分别处理。
-- AI通过update_native_toc调用当前编辑器原生目录；需要页面保持连接，完成正文排版后执行。
+- 普通模式且当前提供 `update_native_toc` 时，先确认标题再生成或刷新。全文模式只可用 `apply_full_format` 的 `structure.tocLevels` 刷新已有原生目录；不支持该路径的新建或替换应列为未处理。
 - 用户仅改边距时不调整章节标题或正文缩进。
 - 字体和段落设置的通用规则沿用公共技能。
 - 不得引入用户已排除的 LibreOffice 或 PDF 转换作为替代流程。
@@ -40,31 +40,36 @@ description: 目录与分节：保护原生目录域、页面设置、页眉页�
 
 ## 执行流程
 
-- 正式目录用update_native_toc：refresh更新已有TOC；replace替换连续手工条目indices（不含标题）；insert在paragraphIndex之前插入。
+- 普通模式用 `update_native_toc`：refresh 刷新已有 TOC；只有明确授权的新建或替换才用 insert 或 replace。只整理现有目录版式时用 `normalize_toc_layout`，不默认拆分标题。
 - 替换条目必须与正文标题对应；失败不能退回普通文字排版并声称目录完成。保存后重新读取索引。
 - 使用 scope=sections 与已读 sectionIndices 构建页面操作。
-- page 与 margins 可同一操作设置，不加入 font 或 paragraph。
+- page、margins 与 columns 可在同一分节操作设置，不加入 font 或 paragraph。等宽分栏指定 count、spacingTwips（twips）、separator；全文模式使用 structure.page.columns。
 - 目录条目字体用独立段落操作；无已有制表位且单Tab后为页码时，可用tocPageTabPosition设置右对齐点引导位（pt）。
-- 只修改明确要求的宽高、方向或边距属性。
+- 不等宽用 columns.items：逐栏给 widthTwips 和非末栏的 spacingTwips，宽度与间距总和等于版心。已有不等宽节不接受等宽参数覆盖，模板仍只提取等宽规则。只说不等宽但缺尺寸时请确认，勿猜测。
+- 若用户明确要求「在“完整段落原文”前插入下一页分节符」，且边界在可安全定位的节内，普通任务独立提交 scope=splitSection、paragraphIndex、expectedText；全文使用 structure.splitSection。可同时提交后半节的 columns，保留前半节和相邻节。仅说“正文双栏”不等于授权拆节；先明确现有节或请用户指定完整边界。新增后重新读取节索引，再做页码等其他变更。
 - 标题分离后必须重读索引；制表位不得超出实际文字区域，页面变更后回读sections。
 - 章节分页需求通过具体段落属性处理，不批量插入空段。
 - 明确误设的 keepNext 等属性可定点修改，不能全篇清零。
 - 已有独立PAGE页码可单独提交footerPageNumber、sectionIndices、alignment和font{name,size}；共享页脚需覆盖全部引用分节，不新增页码或改编号。
+- 浮动页码框的两个兼容分支都使用同一居中基准，且框内各只有一条独立 PAGE 段落时，可用 `footerPageNumber` 的 `alignment: Centered` 对齐框内页码。原生域及装饰短线保留。
 
 - 用户明确要求全文底端居中阿拉伯页码时，ensurePageNumbers独立提交；保留起始编号，空白页脚补PAGE，复杂页脚拒绝。
+- 论文分节页码使用 set_section_page_numbers。先核对 sections 的段落范围和起始文字，再指定现有分节的索引。支持隐藏独立 PAGE、大小写罗马数字、阿拉伯数字；start 是起点，省略表示续编。缺少分节或页脚含混排页码时不自行重构。
 
 ## 验收要求
 
-- 核对目标节纸张宽高、方向与边距数值。
+- 核对目标节纸张、边距、栏数、栏距和分隔线；属性通过不等于页面已验收。
 - 确认未指定节的页面参数仍保持原值。
 - 检查目录条目字体与段落属性符合请求。
 - 确认没有将目录条目变成正文标题层级。
 - 目录域及页眉页脚引用保真以工具检查结果为依据。
-- 页码重算没有运行时，明确说明页码仍待支持工具更新。
+- 仅当用户明确要求准确目录页码且尚未重算时，才将页码列为未完成事项。
 - 分节位置、空白页和横向页实际效果需页面查看。
 - 区分页面属性已落实、目录内容已保留与视觉分页已验证。
 
 ## 案例与失败边界
+
+- 处理分节与目录的组合请求时，可用 `load_document_skill` 指定 `section: "cases"` 查看案例。
 
 - 案例：仅第二节横向，使用真实第二节索引而非全部 sections。
 - 案例：目录标题要求居中，不能同时居中所有目录条目。

@@ -1,11 +1,14 @@
-import {readFile,writeFile,mkdir} from 'node:fs/promises'
+import {writeFile,mkdir} from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import {readOoxmlDocument as readEditorDocument} from '../server/document/ooxml-reader.mjs'
+import {readOoxmlDocument} from '../server/document/ooxml-reader.mjs'
+import {DocumentStore} from '../server/store.mjs'
 import {format,inspect,unpack,digest} from '../server/engine.mjs'
-const root='data/documents/3501e5c4-ed8d-4857-96e4-294b79ce0146'
-const metadata=JSON.parse(await readFile(`${root}/metadata.json`,'utf8'))
-const source=await readFile(`${root}/${metadata.versions.at(-1).file}`)
-const body=readEditorDocument(source)
+const id=process.argv[2]
+assert.ok(id,'用法：node scripts/fix-leading-tab-indent.mjs <document-id>')
+const store=new DocumentStore(process.env.PI_DOCX_DATA_DIR || 'data/documents')
+const metadata=await store.metadata(id)
+const source=await store.bytes(id,metadata.revision)
+const body=readOoxmlDocument(source)
 const targets=body.paragraphs.flatMap((p,index)=>{
   const beginsWithTab=p.text.startsWith('\t')
   const first=p.firstLineIndent,left=p.leftIndent

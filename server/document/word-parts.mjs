@@ -7,7 +7,8 @@ export const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relation
 const PR = 'http://schemas.openxmlformats.org/package/2006/relationships'
 const CT = 'http://schemas.openxmlformats.org/package/2006/content-types'
 export const docRels = 'word/_rels/document.xml.rels'
-export const encodeXml = doc => strToU8(new XMLSerializer().serializeToString(doc))
+const encoder = new TextEncoder()
+export const encodeXml = doc => encoder.encode(new XMLSerializer().serializeToString(doc))
 
 export function internalStoryPath(rels, id, kind) {
   const rel = [...rels.getElementsByTagNameNS(PR, 'Relationship')].find(node => node.getAttribute('Id') === id)

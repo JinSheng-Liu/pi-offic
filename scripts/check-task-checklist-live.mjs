@@ -14,7 +14,7 @@ try{
   const created=await fetch(base+'/api/documents?name=checklist-smoke.docx',{method:'POST',headers:{'content-type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document'},body:source})
   if(!created.ok)throw Error('上传失败')
   const doc=await created.json(),path=base+'/api/documents/'+doc.id
-  timer=setTimeout(()=>{void fetch(path+'/cancel',{method:'POST'})},180000)
+  timer=setTimeout(()=>{void fetch(path+'/pause',{method:'POST'})},180000)
   const response=await fetch(path+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({revision:1,message:'请统一全文格式：全部三个段落均作为普通正文，中文宋体、英文Times New Roman，12磅，1.5倍行距。保留文字，不添加任何内容；页面、页眉页脚维持现状。本文没有封面、目录、图表和参考文献，不需要添加。请建立任务清单，执行并检查。'})})
   if(!response.ok)throw Error('模型请求失败：'+response.status)
   let events=''

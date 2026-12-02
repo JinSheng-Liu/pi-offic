@@ -1,0 +1,117 @@
+/* 应用颜色、尺寸与字体变量。 */
+
+:root {
+  --font-serif-display:
+    'Songti SC',
+    'STSong',
+    'Noto Serif SC',
+    'Source Han Serif SC',
+    'SimSun',
+    Georgia,
+    serif;
+  --font-sans:
+    'PingFang SC',
+    'Hiragino Sans GB',
+    'Segoe UI',
+    'Microsoft YaHei',
+    system-ui,
+    -apple-system,
+    sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --studio-surface: #ffffff;
+  --studio-surface-overlay: rgba(255, 255, 255, 0.94);
+  --studio-canvas: #ffffff;
+  --studio-editor-bg: #f5f4f1;
+  --studio-subtle: #f0efec;
+  --studio-card-fill: #e7e5e0;
+  --studio-card-fill-hover: #dfdcd5;
+  --studio-control-bg: #f2f1ee;
+  --studio-control-hover: #e5e3dc;
+  --studio-control-border: rgba(20, 20, 19, 0.08);
+  --studio-elevated-pill: #ffffff;
+  --studio-rail-active-bg: #181817;
+  --studio-rail-active-hover: #2d2c2a;
+  --studio-rail-active-fg: #ffffff;
+  --studio-text: #141413;
+  --studio-muted: #6f6d68;
+  --studio-border: #eceae5;
+  --studio-border-strong: #d9d6ce;
+  --studio-accent: #c8232c;
+  --studio-accent-hover: #a91b23;
+  --studio-accent-soft: #fcecee;
+  --studio-accent-soft-hover: #f8dce0;
+  --studio-on-accent: #ffffff;
+  --studio-danger: #c8232c;
+  --studio-danger-soft: #fcecee;
+  --studio-danger-border: #f3c6c9;
+  --studio-success: #1f7a45;
+  --studio-success-soft: #e9f6ee;
+  --studio-focus: #c8232c;
+  --studio-shadow: 0 4px 20px rgba(20, 20, 19, 0.08), 0 1px 4px rgba(20, 20, 19, 0.04);
+  --studio-radius: 12px;
+  --ease-ink: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-paper: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* HSL channels for @docx-editor.dev/vue native controls */
+  --studio-surface-hsl: 0 0% 100%;
+  --studio-text-hsl: 60 3% 8%;
+  --studio-subtle-hsl: 45 11% 94%;
+  --studio-muted-hsl: 43 3% 42%;
+  --studio-accent-hsl: 357 70% 46%;
+  --studio-on-accent-hsl: 0 0% 100%;
+  --studio-border-hsl: 43 13% 91%;
+  --studio-accent-soft-hsl: 352 73% 96%;
+
+  font-family: var(--font-sans);
+  font-synthesis: weight style;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  color: var(--studio-text);
+  background: var(--studio-surface);
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --studio-surface: #151514;
+  --studio-surface-overlay: rgba(21, 21, 20, 0.94);
+  --studio-canvas: #151514;
+  --studio-editor-bg: #10100f;
+  --studio-subtle: #222220;
+  --studio-card-fill: #292825;
+  --studio-card-fill-hover: #32312d;
+  --studio-control-bg: #252522;
+  --studio-control-hover: #33322e;
+  --studio-control-border: rgba(255, 255, 255, 0.11);
+  --studio-elevated-pill: #32312d;
+  --studio-rail-active-bg: #f3f2ee;
+  --studio-rail-active-hover: #dedcd5;
+  --studio-rail-active-fg: #151514;
+  --studio-text: #f3f2ee;
+  --studio-muted: #a19e96;
+  --studio-border: #2b2b28;
+  --studio-border-strong: #3e3d38;
+  --studio-accent: #e5484d;
+  --studio-accent-hover: #f25f64;
+  --studio-accent-soft: #331b1c;
+  --studio-accent-soft-hover: #442325;
+  --studio-on-accent: #ffffff;
+  --studio-danger: #f26469;
+  --studio-danger-soft: #311a1b;
+  --studio-danger-border: #5c272a;
+  --studio-success: #46b974;
+  --studio-success-soft: #152b1e;
+  --studio-focus: #e5484d;
+  --studio-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+
+  --studio-surface-hsl: 60 2% 8%;
+  --studio-text-hsl: 48 15% 94%;
+  --studio-subtle-hsl: 60 3% 13%;
+  --studio-muted-hsl: 44 5% 58%;
+  --studio-accent-hsl: 358 75% 59%;
+  --studio-on-accent-hsl: 0 0% 100%;
+  --studio-border-hsl: 60 4% 15%;
+  --studio-accent-soft-hsl: 357 31% 15%;
+
+  color-scheme: dark;
+}

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {captionFieldDetails} from '../server/document/caption-fields.mjs'
+import {captionFieldDetails} from '../server/document/objects/caption-fields.mjs'
 import {xml,W} from '../server/document/package.mjs'
 test('manual labels and Caption style do not imply automatic captions; split SEQ is recognized',()=>{
   const doc=xml(new TextEncoder().encode(`<w:document xmlns:w="${W}"><w:body>

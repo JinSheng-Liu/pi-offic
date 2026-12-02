@@ -36,7 +36,18 @@ export function blockBusyEditorInput(event: Event): void {
     const target = event.target as { closest?: (selector: string) => unknown } | null
     if (target && typeof target.closest === 'function' && target.closest(INTERACTIVE_SELECTOR)) {
       event.preventDefault()
-    event.stopImmediatePropagation?.()
+      event.stopImmediatePropagation?.()
     }
   }
+}
+
+export function isComposerEnter(event: KeyboardEvent): boolean {
+  return event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229
+}
+
+export function templatePickerKey(event: KeyboardEvent, index: number, count: number): number | 'select' | null {
+  if (!count) return null
+  if (event.key === 'ArrowDown') return (index + 1) % count
+  if (event.key === 'ArrowUp') return (index - 1 + count) % count
+  return isComposerEnter(event) ? 'select' : null
 }

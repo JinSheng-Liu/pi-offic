@@ -1,12 +1,12 @@
 import {readFile,writeFile} from 'node:fs/promises'
 import {isDeepStrictEqual} from 'node:util'
 import {createHash} from 'node:crypto'
-import {readOoxmlDocument as readEditorDocument} from '../server/document/ooxml-reader.mjs'
+import {readOoxmlDocument} from '../server/document/ooxml-reader.mjs'
 import {inspect,compareProtected} from '../server/engine.mjs'
 const dir='data/validation/skills-thesis',task=JSON.parse(await readFile(dir+'/task.json','utf8'))
 const original=await readFile(task.source),output=await readFile(dir+'/测试结果.docx')
 const before=JSON.parse(await readFile(dir+'/before.json','utf8')),after=await inspect(output)
-const body=readEditorDocument(output)
+const body=readOoxmlDocument(output)
 const checks=[];const check=(name,pass,details)=>checks.push({name,pass,...(details?{details}:{})})
 check('桌面原件哈希不变',createHash('sha256').update(original).digest('hex')===task.hash)
 try{compareProtected(original,output);check('包内容与媒体保护',true)}catch(e){check('包内容与媒体保护',false,e.message)}

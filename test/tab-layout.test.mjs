@@ -1,9 +1,71 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {documentFixture,richParagraph} from './helpers/docx-fixture.mjs'
+import {zipSync} from 'fflate'
+import {documentFixture,richParagraph,table} from './helpers/docx-fixture.mjs'
 import {format,inspect} from '../server/engine.mjs'
 import {unpack,xml,W} from '../server/document/package.mjs'
-import {executeFormatPlan} from '../server/document/format-plan.mjs'
+import {executeFormatPlan} from '../server/document/tasks/format-plan.mjs'
+import {ordinaryToolNames,authorizeDocumentTool} from '../server/document-tool-policy.mjs'
+import {structuralTargets,auditStructures} from '../server/document/tasks/structural-audit.mjs'
+import {encodeXml} from '../server/document/word-parts.mjs'
+
+test('a three-line table request enables and verifies conversion of a recognized data block',async()=>{
+  const request='表格需要是三线表，正文需要首行缩进，标题需要自动编号'
+  const rows=['问题\t形成原因\t影响','甲\t乙\t丙']
+  const source=documentFixture(rows.map(row=>richParagraph(row)).join('')+richParagraph('正文')+
+    richParagraph('姓名\t日期\t地点')+richParagraph('丁\t戊\t己'))
+  const targets=await structuralTargets(source,request)
+  const task={authorizationText:request,intent:{mode:'ordinary',restrictions:[]},targets,requirements:[]}
+  const options={store:{bytes:async()=>source},id:'test',task,readInspection:inspect}
+  assert.ok(ordinaryToolNames(request).includes('convert_tabular_text'))
+  assert.ok(!ordinaryToolNames('不要转成表格，表格需要是三线表').includes('convert_tabular_text'))
+  assert.equal(targets.length,1)
+  assert.equal((await auditStructures(source,targets))[0].passed,false)
+  const args={revision:1,indices:[0,1]}
+  await authorizeDocumentTool(options,'convert_tabular_text',args)
+  await assert.rejects(authorizeDocumentTool(options,'convert_tabular_text',{revision:1,indices:[3,4]}),/数据表/u)
+  const result=await format(source,[{scope:'tabularText',indices:args.indices,threeLine:true}])
+  const saved=await inspect(result.bytes)
+  assert.equal(saved.tables.length,1)
+  assert.equal(saved.tables[0].appearance.threeLine,true)
+  assert.deepEqual(saved.cells.map(cell=>cell.text),rows.flatMap(row=>row.split('\t')))
+  assert.equal((await auditStructures(result.bytes,targets))[0].passed,true)
+  const parts = unpack(result.bytes)
+  const document = xml(parts['word/document.xml'])
+  const columns = document.getElementsByTagNameNS(W,'gridCol')
+  const [first,second] = saved.tables[0].gridWidthsTwips
+  columns[0].setAttributeNS(W,'w:w',String(first+1))
+  columns[1].setAttributeNS(W,'w:w',String(second-1))
+  const shifted = zipSync({...parts,'word/document.xml':encodeXml(document)})
+  assert.equal((await auditStructures(shifted,targets))[0].passed,false)
+})
+
+test('an existing lookalike table and duplicate source rows cannot satisfy conversion', async () => {
+  const rows = [['存在问题','原因分析','主要影响'], ['甲','乙','丙']]
+  const tabularText = rows.map(row=>richParagraph(row.join('\t'))).join('')
+  const request = '表格需要是三线表'
+  const source = documentFixture(tabularText + table(rows))
+  const targets = await structuralTargets(source, request)
+  const unrelated = await format(source, [{
+    scope:'tableAppearance',tableIndex:0,appearance:{preset:'threeLine'},
+  }])
+  assert.equal(targets.length, 1)
+  assert.equal((await auditStructures(unrelated.bytes, targets))[0].passed, false)
+
+  const duplicates = documentFixture(tabularText + richParagraph('分隔段') + tabularText)
+  const duplicateTargets = await structuralTargets(duplicates, request)
+  const checks = await auditStructures(duplicates, duplicateTargets)
+  assert.equal(checks.length, 2)
+  assert.ok(checks.every(check=>check.needsDecision && !check.passed))
+})
+
+test('an unclassified data block cannot shift a requested group ordinal', async () => {
+  const rows = ['姓名\t日期\t地点','甲\t乙\t丙','分隔段','指标\t公开数据\t分析含义','丁\t戊\t己']
+  const source = documentFixture(rows.map(row=>richParagraph(row)).join(''))
+  const targets = await structuralTargets(source,'将第一组数据做成三线表。')
+  assert.deepEqual(targets.map(target=>target.kind),['tabularScope'])
+  assert.equal((await auditStructures(source,targets))[0].needsDecision,true)
+})
 
 test('TOC layout formats all native entries at section width and preserves page text',async()=>{
   const source=documentFixture(richParagraph('目录')+richParagraph('第一章\t1','<w:pStyle w:val="TOC1"/>')+richParagraph('1.1 背景\t2','<w:pStyle w:val="TOC2"/>')+richParagraph('正文\t3'))
@@ -13,6 +75,39 @@ test('TOC layout formats all native entries at section width and preserves page 
   assert.equal(data.paragraphs[3].tabStops.direct.length,0)
   const again=await format(result.bytes,[{scope:'tocEntries'}])
   assert.deepEqual((await inspect(again.bytes)).paragraphs.map(p=>p.tabStops),data.paragraphs.map(p=>p.tabStops))
+})
+
+test('explicit single-column width governs table fitting, text conversion and directory tabs', async () => {
+  const parts = unpack(documentFixture(
+    richParagraph('章节甲\t9','<w:pStyle w:val="TOC1"/>') +
+    richParagraph('参数\t说明') + richParagraph('温度\t室温') +
+    table([['字段','值'],['a','b']])
+  ))
+  const source = xml(parts['word/document.xml'])
+  const section = source.getElementsByTagNameNS(W,'sectPr')[0]
+  const columns = source.createElementNS(W,'w:cols')
+  columns.setAttributeNS(W,'w:equalWidth','0')
+  const column = source.createElementNS(W,'w:col')
+  column.setAttributeNS(W,'w:w','6400')
+  columns.appendChild(column)
+  section.appendChild(columns)
+  const bytes = zipSync({...parts,'word/document.xml':encodeXml(source)})
+
+  assert.equal((await inspect(bytes)).tables[0].availableWidthTwips,6400)
+  const fitted = await format(bytes,[{scope:'fitTableWidth',tableIndex:0}])
+  assert.equal((await inspect(fitted.bytes)).tables[0].declaredWidth.twips,6400)
+  const fittedParts = unpack(fitted.bytes)
+  const malformed = xml(fittedParts['word/document.xml'])
+  malformed.getElementsByTagNameNS(W,'tcW')[0].setAttributeNS(W,'w:w','7000')
+  const widerCell = zipSync({...fittedParts,'word/document.xml':encodeXml(malformed)})
+  const {auditPlan} = await import('../server/document/tasks/plan-audit.mjs')
+  const plan = [{label:'表格版心',operations:[{scope:'fitTableWidth',tableIndex:0}]}]
+  assert.equal((await auditPlan(fitted.bytes,plan)).planTargetsVerified,true)
+  assert.equal((await auditPlan(widerCell,plan)).planTargetsVerified,false)
+  const converted = await format(bytes,[{scope:'tabularText',indices:[1,2]}])
+  assert.equal((await inspect(converted.bytes)).tables[0].declaredWidth.twips,6400)
+  const directory = await format(bytes,[{scope:'tocEntries'}])
+  assert.equal((await inspect(directory.bytes)).paragraphs[0].tabStops.direct[0].positionTwips,6400)
 })
 
 test('tabular text becomes independent wrapping cells preserving runs and surrounding content',async()=>{
@@ -54,7 +149,7 @@ test('plans cannot reuse stale paragraph indices after tabular conversion',async
 })
 
 test('TOC styles and static chapter lists are not native directory fields', async () => {
-  const {hasNativeToc} = await import('../server/document/toc-layout.mjs')
+  const {hasNativeToc} = await import('../server/document/directory/toc-layout.mjs')
   const source = documentFixture(richParagraph('目录') + richParagraph('1. 研究摘要与方法','<w:pStyle w:val="TOC1"/>'))
   assert.equal(hasNativeToc(source), false)
   const result = await format(source, [{scope:'tocEntries'}])

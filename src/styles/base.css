@@ -1,0 +1,178 @@
+/* 通用按钮、交互状态和基础页面规则。 */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 360px;
+  background: var(--studio-surface);
+  color: var(--studio-text);
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--studio-focus);
+  outline-offset: 2px;
+}
+
+button svg,
+.sidebar-nav-icon svg {
+  flex-shrink: 0;
+  stroke-width: 1.75;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.button {
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  background: transparent;
+  color: var(--studio-text);
+  transition:
+    background 0.15s var(--ease-ink),
+    border-color 0.15s var(--ease-ink),
+    color 0.15s var(--ease-ink),
+    box-shadow 0.16s ease;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--studio-control-bg);
+}
+
+.button:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.button-quiet {
+  background: var(--studio-control-bg);
+  border-color: var(--studio-control-border);
+  color: var(--studio-text);
+}
+
+.button-quiet:hover:not(:disabled) {
+  background: var(--studio-control-hover);
+  border-color: var(--studio-border-strong);
+  color: var(--studio-text);
+}
+
+.button-primary {
+  background: var(--studio-accent);
+  border-color: transparent;
+  color: var(--studio-on-accent);
+}
+
+.button-primary:hover:not(:disabled) {
+  background: var(--studio-accent-hover);
+  color: var(--studio-on-accent);
+}
+
+.button-text {
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--studio-muted);
+}
+
+.button-text:hover:not(:disabled) {
+  color: var(--studio-text);
+  background: var(--studio-control-bg);
+}
+
+.button-compact {
+  min-height: 29px;
+  height: 29px;
+  padding: 0 11px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+
+.icon-button,
+.icon-button-compact {
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--studio-muted);
+  transition:
+    background 0.15s var(--ease-ink),
+    color 0.15s var(--ease-ink);
+}
+
+.icon-button {
+  width: 32px;
+  height: 32px;
+}
+
+.icon-button-compact {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+.icon-button:hover:not(:disabled),
+.icon-button-compact:hover:not(:disabled) {
+  background: var(--studio-control-bg);
+  color: var(--studio-text);
+}
+
+.icon-button:active:not(:disabled),
+.icon-button-compact:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.icon-button-compact.is-active,
+.icon-button-compact.is-active:hover:not(:disabled) {
+  background: var(--studio-accent-soft);
+  color: var(--studio-accent);
+}

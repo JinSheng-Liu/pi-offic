@@ -8,7 +8,7 @@ import {Agent} from '@earendil-works/pi-agent-core'
 import {streamSimple} from '@earendil-works/pi-ai/api/openai-completions'
 import {SessionManager} from '../vendor/pi/packages/coding-agent/src/core/session-manager.ts'
 import {attachPiSession} from '../server/pi-session.mjs'
-import {budgetDocumentContext} from '../server/document/read-context.mjs'
+import {budgetDocumentContext} from '../server/document/tasks/read-context.mjs'
 
 test('native Pi compaction and restored session retain document tools and system rules',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'pi-native-')),requests=[];let mode='history',called=0,runtime

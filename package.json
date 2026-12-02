@@ -4,20 +4,22 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev:test": "node --env-file-if-exists=.env --import ./vendor/pi/packages/coding-agent/src/experimental/source-resolver.ts scripts/dev-test.mjs",
     "check:docx": "node scripts/check-docx-engine.mjs",
     "check:pi": "node --import ./vendor/pi/packages/coding-agent/src/experimental/source-resolver.ts scripts/check-pi-source.mjs",
-    "check:server": "node --test test/native-toc.test.mjs test/native-page-setup.test.mjs test/tab-layout.test.mjs test/model-transport.test.mjs test/context-budget.test.mjs test/history.test.mjs test/character-style.test.mjs test/named-style.test.mjs test/server.test.mjs test/ooxml-package.test.mjs test/ooxml-reader.test.mjs test/ooxml-kernel.test.mjs test/part-history.test.mjs test/preview.test.mjs test/change-targets.test.mjs test/layout-template.test.mjs test/skills.test.mjs test/object-flow.test.mjs test/footer-page-number.test.mjs test/header-footer.test.mjs test/caption-fields.test.mjs test/convert-captions.test.mjs test/numbering-operations.test.mjs test/native-numbering.test.mjs test/numbering-audit.test.mjs test/inspection-cache.test.mjs test/table-height.test.mjs test/table-recommendation.test.mjs test/cover-layout.test.mjs test/reference-cover.test.mjs test/coverage.test.mjs test/format-plan.test.mjs test/workflow-responsiveness.test.mjs",
-    "check:ui": "node --test test/outline-refresh.test.mjs test/outline.test.mjs test/layout-review.test.mjs test/editor-interaction.test.mjs test/frontend-stream.test.mjs",
+    "check:server": "node --test test/native-toc.test.mjs test/native-page-setup.test.mjs test/tab-layout.test.mjs test/model-transport.test.mjs test/context-budget.test.mjs test/history.test.mjs test/character-style.test.mjs test/named-style.test.mjs test/server.test.mjs test/ooxml-package.test.mjs test/ooxml-reader.test.mjs test/ooxml-kernel.test.mjs test/single-draft-preservation.test.mjs test/preview.test.mjs test/formula-preview.test.mjs test/change-targets.test.mjs test/layout-template.test.mjs test/sample-template-boundaries.test.mjs test/skills.test.mjs test/object-flow.test.mjs test/note-format.test.mjs test/footer-page-number.test.mjs test/header-footer.test.mjs test/caption-fields.test.mjs test/convert-captions.test.mjs test/numbering-operations.test.mjs test/native-numbering.test.mjs test/numbering-audit.test.mjs test/inspection-cache.test.mjs test/table-height.test.mjs test/table-recommendation.test.mjs test/cover-layout.test.mjs test/reference-cover.test.mjs test/coverage.test.mjs test/format-plan.test.mjs test/workflow-responsiveness.test.mjs",
+    "check:ui": "node --test test/outline-refresh.test.mjs test/outline.test.mjs test/editor-interaction.test.mjs test/frontend-stream.test.mjs",
     "check:tasks": "node --test test/task-checklist.test.mjs",
     "check:session": "node --import ./vendor/pi/packages/coding-agent/src/experimental/source-resolver.ts --test test/pi-session.test.mjs",
     "prepare:pi": "npm --prefix vendor/pi/packages/ai run hydrate-model-data",
     "check:audit": "node --import ./vendor/pi/packages/coding-agent/src/experimental/source-resolver.ts scripts/deep-audit.mjs",
-    "check": "npm run check:tasks && npm run check:server && npm run check:session && npm run check:api && npm run check:ui && npm run check:docx && npm run check:pi && npm run build",
+    "check:tests": "node --import ./vendor/pi/packages/coding-agent/src/experimental/source-resolver.ts --test --test-concurrency=1 test/*.test.mjs",
+    "check": "npm run check:tests && npm run check:docx && npm run check:pi && npm run build",
+    "check:browser": "node --import ./vendor/pi/packages/coding-agent/src/experimental/source-resolver.ts scripts/check-home-sample.mjs && node --import ./vendor/pi/packages/coding-agent/src/experimental/source-resolver.ts scripts/check-style-gallery.mjs",
+    "check:release": "npm run check && npm run check:browser && npm audit --omit=dev && npm --prefix vendor/pi audit --omit=dev",
     "dev": "node --env-file-if-exists=.env --import ./vendor/pi/packages/coding-agent/src/experimental/source-resolver.ts ./node_modules/vite/bin/vite.js --configLoader native --host 127.0.0.1",
     "build": "vue-tsc -b && node --import ./vendor/pi/packages/coding-agent/src/experimental/source-resolver.ts ./node_modules/vite/bin/vite.js build --configLoader native",
     "start": "node --env-file-if-exists=.env --import ./vendor/pi/packages/coding-agent/src/experimental/source-resolver.ts server/index.mjs",
-    "check:api": "node --import ./vendor/pi/packages/coding-agent/src/experimental/source-resolver.ts --test test/api.test.mjs test/layout-template-api.test.mjs"
+    "check:api": "node --import ./vendor/pi/packages/coding-agent/src/experimental/source-resolver.ts --test test/api.test.mjs test/layout-template-api.test.mjs test/full-format-api.test.mjs test/table-appearance.test.mjs test/document-agent-loop.test.mjs test/agent-contract-api.test.mjs"
   },
   "dependencies": {
     "@docx-editor.dev/core": "2.33.0",
@@ -40,6 +42,7 @@
     "@types/markdown-it": "^14.2.0",
     "@types/node": "^24.10.0",
     "@vitejs/plugin-vue": "^5.2.1",
+    "playwright-core": "1.65.1",
     "typescript": "~5.7.2",
     "vite": "^6.0.7",
     "vue-tsc": "^3.3.14"

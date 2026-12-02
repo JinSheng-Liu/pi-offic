@@ -21,7 +21,6 @@ try {
   await mkdir(out,{recursive:true})
   await writeFile(`${out}/source.docx`,source)
   await writeFile(`${out}/expected.docx`,result.bytes)
-  await writeFile(`${out}/replay.json`,JSON.stringify(result.replay))
   const report={paragraphs:result.affected,elapsedMs:performance.now()-before,mainThreadTicks:ticks,maxTimerGapMs:maxGap}
   await writeFile(`${out}/server-performance.json`,JSON.stringify(report,null,2))
   console.log(report)

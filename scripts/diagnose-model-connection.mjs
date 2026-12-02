@@ -2,9 +2,11 @@ import {mkdtemp,readFile,writeFile,mkdir,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createServer} from 'node:http'
+const source = process.argv[2]
+if (!source) throw new Error('请提供脱敏 DOCX 路径；此诊断会请求已配置的模型服务')
+const endpoint = new URL(process.env.PI_API_BASE_URL || 'https://api.openai.com/v1')
 const temp=await mkdtemp(join(tmpdir(),'pi-connection-'));process.env.PI_DOCX_DATA_DIR=temp
 const nativeFetch=globalThis.fetch;const traces=[];let lastRequest;let sequence=0
-const endpoint=new URL(process.env.PI_API_BASE_URL)
 globalThis.fetch=async(input,init)=>{
  const url=typeof input==='string'?input:input instanceof URL?input.href:input.url
  if(new URL(url).origin!==endpoint.origin)return nativeFetch(input,init)
@@ -26,7 +28,7 @@ globalThis.fetch=async(input,init)=>{
 }
 const {createApiMiddleware}=await import('../server/api.mjs');const server=createServer(createApiMiddleware());await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port
 try{
- const bytes=await readFile('D:/xiangmu/agent-office/agent-office/测试文档/党政机关公文_无格式版.docx')
+ const bytes=await readFile(source)
  const doc=await(await nativeFetch(base+'/api/documents?name=connection-test.docx',{method:'POST',headers:{'content-type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document'},body:bytes})).json()
  const response=await nativeFetch(base+`/api/documents/${doc.id}/chat`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({revision:1,message:'请先调用 inspect_document 读取文档，然后调用 analyze_formatting 分析全文格式，最后只简短报告段落数量和当前字体情况。这是连接诊断，不修改文档。'}),signal:AbortSignal.timeout(150000)})
  const stream=await response.text();const events=stream.split('\n').filter(l=>l.startsWith('event: '));console.log(JSON.stringify({phase:'product',events,traces}))

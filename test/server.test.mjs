@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {paragraphDocument,documentFixture,paragraph,richParagraph,table,withInlinePicture} from './helpers/docx-fixture.mjs'
-import {readOoxmlDocument as readEditorDocument,findTextRanges} from '../server/document/ooxml-reader.mjs'
+import {readOoxmlDocument,findTextRanges} from '../server/document/ooxml-reader.mjs'
 import { unzipSync, zipSync } from 'fflate'
 import { DocumentStore } from '../server/store.mjs'
 import { validateOperations } from '../server/document/rules.mjs'
@@ -139,7 +139,7 @@ test('body formatting excludes cover styles, table cells, captions, TOC, lists a
 test('Latin font override preserves Chinese slots and handles later whole font changes', async () => {
   const original=await fixture()
   const result=await format(original,[{scope:'all',font:{name:'宋体',latinName:'Times New Roman'}}])
-  const body=readEditorDocument(result.bytes)
+  const body=readOoxmlDocument(result.bytes)
   for(const p of body.paragraphs) for(const holder of [...p.runs.map(r=>r.value),p.p.pPr]) {
     assert.equal(holder.rPr.rFonts.ascii,'Times New Roman')
     assert.equal(holder.rPr.rFonts.hAnsi,'Times New Roman')
@@ -151,7 +151,7 @@ test('Latin font override preserves Chinese slots and handles later whole font c
   assert.deepEqual(inspection.paragraphs[1].font.hAnsiDirect, ['Times New Roman'])
   await format(original,[{scope:'all',font:{name:'宋体',latinName:'Times New Roman'}},{scope:'all',font:{name:'黑体'}}])
   const partial=await format(result.bytes,[{scope:'text',indices:[1],text:'English',font:{latinName:'Arial'}}])
-  const p=(readEditorDocument(partial.bytes)).paragraphs[1]
+  const p=(readOoxmlDocument(partial.bytes)).paragraphs[1]
   assert.equal(findTextRanges(p,'English')[0].font.name,'Arial')
   assert.equal(findTextRanges(p,'English')[0].runs[0].value.rPr.rFonts.eastAsia,'宋体')
 })
@@ -169,7 +169,7 @@ test('heading tabs can keep the required left indent without doubling the first 
     {scope:'indices', indices:[0], paragraph:{firstLineIndent:-24}},
     {scope:'indices', indices:[1], paragraph:{firstLineIndent:-21}},
   ])
-  const paragraphs = (readEditorDocument(out.bytes)).paragraphs
+  const paragraphs = (readOoxmlDocument(out.bytes)).paragraphs
   for (const [i, indent] of [24, 21].entries()) {
     assert.equal(paragraphs[i].leftIndent, indent)
     assert.equal(paragraphs[i].firstLineIndent, -indent)
@@ -250,7 +250,7 @@ test('single and multiple line spacing use auto units and reject zero exact spac
   await assert.rejects(format(original,[{scope:'all',paragraph:{lineSpacing:12,lineSpacingMultiple:1}}]),/同时/)
   for(const multiple of [1,1.5,2]) {
     const out=await format(original,[{scope:'all',paragraph:{lineSpacingMultiple:multiple}}])
-    const body=readEditorDocument(out.bytes)
+    const body=readOoxmlDocument(out.bytes)
     for(const p of body.paragraphs) {
       assert.equal(p.p.pPr.spacing.lineRule,'auto')
       assert.equal(p.p.pPr.spacing.line,240*multiple)
@@ -261,7 +261,7 @@ test('single and multiple line spacing use auto units and reject zero exact spac
 test('whole paragraph font formatting includes empty paragraph marks', async () => {
   const bytes=documentFixture(paragraph('正文')+richParagraph('','<w:rPr><w:sz w:val="24"/><w:b/></w:rPr>'))
   const out=await format(bytes,[{scope:'all',font:{name:'宋体',size:10.5,bold:false}}])
-  const result=(readEditorDocument(out.bytes)).paragraphs
+  const result=(readOoxmlDocument(out.bytes)).paragraphs
   assert.equal(result.length,2)
   assert.equal(result[1].text,'')
   for(const p of result) {
@@ -276,7 +276,7 @@ test('citation range formatting preserves tabs and all kinds of breaks', async (
   const p={text:'前文\t第一行\u000b第二行\u000C分页\u000E分栏\r引用[1]后文\t末尾'}
   const original=documentFixture(richParagraph(p.text,'','<w:rFonts w:ascii="仿宋" w:hAnsi="仿宋"/>'))
   const out = await format(original,[{scope:'text',indices:[0],text:'[1]',font:{superscript:true}}])
-  const result = (readEditorDocument(out.bytes)).paragraphs[0]
+  const result = (readOoxmlDocument(out.bytes)).paragraphs[0]
   assert.equal(result.text,p.text)
   assert.equal(findTextRanges(result,'[1]')[0].font.superscript,true)
   assert.equal(findTextRanges(result,'后文')[0].font.superscript,false)
@@ -307,7 +307,7 @@ test('range font changes only exact text across runs and survives sequential ove
     { scope: 'all', font: { name: '仿宋', size: 16 } },
     { scope: 'text', indices: [0], text: '一、提高统筹认识。', font: { name: '黑体', size: 16 } },
   ])
-  const body = readEditorDocument(result.bytes)
+  const body = readOoxmlDocument(result.bytes)
   assert.equal(body.paragraphs[0].text, p.text)
   assert.equal(findTextRanges(body.paragraphs[0],'一、提高统筹认识。')[0].font.name, '黑体')
   assert.equal(findTextRanges(body.paragraphs[0],'后面的正文保持仿宋。')[0].font.name, '仿宋')
@@ -320,7 +320,7 @@ test('ambiguous text is refused and explicit occurrence selects only one match',
   const bytes=documentFixture(richParagraph('标题。正文。标题。','','<w:rFonts w:ascii="仿宋" w:hAnsi="仿宋"/>'))
   await assert.rejects(format(bytes, [{scope:'text',indices:[0],text:'标题',font:{bold:true}}]), /唯一匹配/)
   const out = await format(bytes, [{scope:'text',indices:[0],text:'标题',occurrence:1,font:{bold:true}}])
-  const matches = findTextRanges(readEditorDocument(out.bytes).paragraphs[0],'标题')
+  const matches = findTextRanges(readOoxmlDocument(out.bytes).paragraphs[0],'标题')
   assert.equal(matches[0].font.bold, false)
   assert.equal(matches[1].font.bold, true)
 })
@@ -363,7 +363,7 @@ test('inspection distinguishes Latin font from direct East Asian font and theme'
 test('font changes set East Asian fonts and clear overriding theme references on selected paragraphs', async () => {
   const source=documentFixture(['中文正文 English','保持原字体'].map(text=>richParagraph(text,'','<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="ＭＳ 明朝" w:eastAsiaTheme="minorEastAsia"/>')).join(''))
   const output=await format(source,[{scope:'indices',indices:[0],font:{name:'仿宋'}}])
-  const paragraphs=readEditorDocument(output.bytes).paragraphs
+  const paragraphs=readOoxmlDocument(output.bytes).paragraphs
   for (const run of paragraphs[0].runs) {
     assert.equal(run.value.rPr.rFonts.eastAsia, '仿宋')
     assert.equal(run.value.rPr.rFonts.eastAsiaTheme, undefined)
@@ -375,9 +375,9 @@ test('font changes set East Asian fonts and clear overriding theme references on
 
 test('navigation outline level survives save without changing paragraph appearance', async () => {
   const original=documentFixture(richParagraph('四、评价指标','<w:ind w:firstLine="640"/>','<w:rFonts w:ascii="仿宋" w:hAnsi="仿宋"/><w:sz w:val="32"/><w:color w:val="0000FF"/>')+paragraph('目录数据完整率不低于98%。'))
-  const body=readEditorDocument(original)
+  const body=readOoxmlDocument(original)
   const output = await format(original, [{ scope: 'indices', indices: [0], paragraph: { outlineLevel: 1 } }])
-  const result = readEditorDocument(output.bytes)
+  const result = readOoxmlDocument(output.bytes)
   assert.equal(result.paragraphs[0].outlineLevel, 1)
   assert.equal(result.paragraphs[1].outlineLevel, 10)
   assert.equal(result.paragraphs[0].font.name, '仿宋')
@@ -393,7 +393,7 @@ test('navigation outline level survives save without changing paragraph appearan
   assert.match(stylesXml, /<w:outlineLvl w:val="0"\s*\/>/)
 })
 
-test('formats commit immutable revisions, enforce revisions and restore as a new version', async () => {
+test('formatting updates the current draft and rejects stale writes', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'pi-docx-store-'))
   try {
     const store = new DocumentStore(directory)
@@ -407,26 +407,23 @@ test('formats commit immutable revisions, enforce revisions and restore as a new
     assert.equal(result.affected, 1)
     assert.equal(result.validation.status, 'partial')
     assert.equal(result.validation.coverage.visualLayout, 'not-verified')
-    assert.deepEqual((await store.metadata(document.id)).versions[1].validation, result.validation)
+    assert.deepEqual((await store.metadata(document.id)).current.validation, result.validation)
     const formatted = await store.bytes(document.id, 2)
-    const formattedBody = readEditorDocument(formatted)
+    const formattedBody = readOoxmlDocument(formatted)
     assert.equal(formattedBody.paragraphs[0].font.size, 18)
     assert.equal(formattedBody.paragraphs[0].font.bold, true)
     assert.equal(formattedBody.paragraphs[0].alignment, 'Centered')
-    assert.deepEqual(Buffer.from(await store.bytes(document.id, 1)), Buffer.from(original))
+    await assert.rejects(store.bytes(document.id, 1), { status: 409 })
 
     await assert.rejects(store.apply(document.id, 1, [{ scope: 'body', font: { size: 12 } }]), { status: 409 })
     await assert.rejects(store.apply(document.id, 2, [{ scope: 'all', font: { unsupportedProperty: true } }]), /不支持字体属性/)
     assert.equal((await store.metadata(document.id)).revision, 2)
 
-    const restored = await store.restore(document.id, 2, 1)
-    assert.equal(restored.revision, 3)
-    assert.deepEqual(Buffer.from(await store.bytes(document.id)), Buffer.from(original))
-    assert.deepEqual(unzipSync(await store.bytes(document.id, 2)), unzipSync(formatted))
+    assert.deepEqual(Buffer.from(await store.bytes(document.id)), Buffer.from(formatted))
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
 
-test('manual editor save creates a version but stale revision cannot overwrite it', async () => {
+test('manual editor save updates the draft but stale revision cannot overwrite it', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'pi-docx-store-'))
   try {
     const store = new DocumentStore(directory)
@@ -437,9 +434,32 @@ test('manual editor save creates a version but stale revision cannot overwrite i
     const edited=zipSync(parts)
     const saved = await store.save(document.id, 1, edited)
     assert.equal(saved.revision, 2)
-    assert.equal(saved.versions[1].validation.status, 'partial')
+    assert.equal(saved.current.validation.status, 'partial')
     await assert.rejects(store.save(document.id, 1, original), { status: 409 })
     assert.equal((await store.metadata(document.id)).revision, 2)
+  } finally { await rm(directory, { recursive: true, force: true }) }
+})
+
+test('manual save leaves an existing custom property intact and rejects silent changes', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'pi-manual-parts-'))
+  try {
+    const store = new DocumentStore(directory)
+    const parts = unzipSync(paragraphDocument(['Before']))
+    const key = 'docProps/custom.xml'
+    const encode = value => new TextEncoder().encode(value)
+    const decode = value => new TextDecoder().decode(value)
+    const property = value => `<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Marker"><vt:lpwstr>${value}</vt:lpwstr></property></Properties>`
+    parts[key] = encode(property('original'))
+    parts['[Content_Types].xml'] = encode(decode(parts['[Content_Types].xml']).replace('</Types>', '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/></Types>'))
+    parts['_rels/.rels'] = encode(decode(parts['_rels/.rels']).replace('</Relationships>', '<Relationship Id="rIdCustom" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/></Relationships>'))
+    const doc = await store.create('manual-parts.docx', zipSync(parts))
+    parts['word/document.xml'] = encode(decode(parts['word/document.xml']).replace('Before', 'After'))
+    const edited = zipSync(parts)
+    assert.equal((await store.save(doc.id, 1, edited)).revision, 2)
+    parts[key] = encode(property('changed'))
+    await assert.rejects(store.save(doc.id, 2, zipSync(parts)), /docProps\/custom\.xml/)
+    assert.equal((await store.metadata(doc.id)).revision, 2)
+    assert.deepEqual(await store.bytes(doc.id), Buffer.from(edited))
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
 
@@ -500,7 +520,7 @@ test('character effects round trip and mutually exclusive scripts are rejected',
   const original = await fixture()
   for (const font of [{ underline: 'Single' }, { strikeThrough: true }, { superscript: true }, { subscript: true }]) {
     const result = await format(original, [{ scope: 'body', font }])
-    const body = readEditorDocument(result.bytes)
+    const body = readOoxmlDocument(result.bytes)
     for (const [key, value] of Object.entries(font)) assert.equal(body.paragraphs[1].font[key], value)
   }
   await assert.rejects(format(original, [{ scope: 'body', font: { subscript: true, superscript: true } }]), /不能同时/)
@@ -512,7 +532,7 @@ test('hex colors accept optional hash and round trip without changing text', asy
   for (const color of ['FF0000', '000000', '#FF0000', '#000000']) {
     const operations = [{ scope: 'body', font: { color } }]
     const result = await format(original, operations)
-    const body = readEditorDocument(result.bytes)
+    const body = readOoxmlDocument(result.bytes)
     assert.equal(body.paragraphs[1].font.color, color.startsWith('#') ? color : `#${color}`)
     assert.equal(body.paragraphs[1].text, '正文保持原文 English 123。')
     assert.equal(operations[0].font.color, color)
@@ -541,7 +561,7 @@ test('rejects margins that leave no writable page area', async () => {
     const output=await store.apply(created.id,1,[{scope:'all',font:{size:12}}])
     assert.equal(output.document.revision,2)
     assert.deepEqual(events.map(e=>e.revision),[2])
-    await assert.rejects(store.apply(created.id,1,[{scope:'all',font:{size:14}}]),/版本/)
+    await assert.rejects(store.apply(created.id,1,[{scope:'all',font:{size:14}}]),{status:409})
     assert.equal(events.length,1)
     stop()
   } finally {await rm(folder,{recursive:true,force:true})}
@@ -586,10 +606,10 @@ test('range formatting follows body order through content controls and tables wi
   source = source.replace('<w:body>', '<w:body><w:sdt><w:sdtPr/><w:sdtContent><w:p><w:r><w:t>目录</w:t></w:r></w:p></w:sdtContent></w:sdt><w:tbl><w:tblPr/><w:tblGrid/><w:tr><w:tc><w:tcPr/><w:p><w:r w:rsidR="12345678"><w:t>关键词 test</w:t></w:r></w:p></w:tc></w:tr></w:tbl>')
   parts['word/document.xml'] = new TextEncoder().encode(source)
   const bytes = zipSync(parts)
-  const before = (readEditorDocument(bytes)).paragraphs
+  const before = (readOoxmlDocument(bytes)).paragraphs
   assert.equal(before[1].text, '关键词 test')
   const output = await format(bytes, [{scope:'text', indices:[1], text:'关键词', font:{bold:true}}])
-  const after = (readEditorDocument(output.bytes)).paragraphs
+  const after = (readOoxmlDocument(output.bytes)).paragraphs
   assert.deepEqual(after.map(p=>p.text), before.map(p=>p.text))
   assert.equal(findTextRanges(after[1],'关键词')[0].font.bold, true)
   assert.notEqual(findTextRanges(after[1],'test')[0].font.bold, true)

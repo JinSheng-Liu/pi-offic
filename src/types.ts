@@ -1,12 +1,7 @@
-export type HistoryTask = {
-  id: string
-  summary: string
-  startRevision: number
-  startedAt: string
-  stepLabel?: string
-  state?: string
-  finishedAt?: string
-}
+import type { TemplateLabel } from './layoutTemplates'
+
+export type ActivityStep = { revision: number; summary: string; time: string }
+export type ActiveTask = { id: string; summary: string; state: string; steps: ActivityStep[] }
 
 export type Validation = {
   operationReceipt?: {
@@ -32,19 +27,22 @@ export type Validation = {
   }
 }
 
-export type Version = {
-  task?: HistoryTask
-  revision: number
-  size: number
-  time: string
-  summary: string
-  validation: Validation
+export type DocumentPreviewLine = {
+  text: string
+  kind: 'heading' | 'body'
+  align: 'left' | 'center' | 'right'
 }
 
-export type HistoryGroup = {
-  id: string
-  task?: HistoryTask
-  versions: Version[]
+export type DocumentPreview = {
+  revision: number
+  title: string
+  titleAlign: 'left' | 'center' | 'right'
+  lines: DocumentPreviewLine[]
+  charCount: number
+  paragraphCount: number
+  tableCount: number
+  imageCount: number
+  orientation: 'portrait' | 'landscape'
 }
 
 export type DocumentMeta = {
@@ -52,27 +50,25 @@ export type DocumentMeta = {
   name: string
   revision: number
   updatedAt: string
-  versions: Version[]
-  savedVersions?: { revision: number; summary: string; kind: string; time: string; taskId?: string }[]
-  pendingWork?: { taskId: string; startRevision: number; revision: number; summary: string } | null
-  tasks?: Record<string, HistoryTask>
+  preview?: DocumentPreview
+  validation: Validation
+  activeTask: ActiveTask | null
 }
 
 export type ChatStep = {
   id: string
   label: string
   state: string
+  category?: 'tool' | 'plan' | 'checklist' | 'save'
+  detail?: string
 }
 
 export type ChatLine = {
   role: 'user' | 'assistant'
   text: string
+  template?: TemplateLabel
   status?: string
   steps?: ChatStep[]
-}
-
-export type SectionInfo = {
-  index: number
-  page?: { widthTwips: number; heightTwips: number; orientation: string }
-  margins?: Record<string, number>
+  savedChanges?: boolean
+  taskNote?: string
 }

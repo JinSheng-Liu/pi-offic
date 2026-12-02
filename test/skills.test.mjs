@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
-import { projectInspection, recommendSkills } from '../server/document/skill-routing.mjs'
-import { deduplicateDocumentReads } from '../server/document/read-context.mjs'
-import { inspectLayoutRisks } from '../server/document/layout-risks.mjs'
+import { projectInspection, recommendSkills } from '../server/document/tasks/skill-routing.mjs'
+import { deduplicateDocumentReads } from '../server/document/tasks/read-context.mjs'
+import { inspectLayoutRisks } from '../server/document/objects/layout-risks.mjs'
 import { xml } from '../server/document/package.mjs'
 
 test('floating textbox risks remain distinct from editable paragraph indices', () => {
@@ -23,12 +23,13 @@ test('floating textbox risks remain distinct from editable paragraph indices', (
 
 test('read deduplication preserves latest evidence, revisions, writes, errors and stored messages', async () => {
   const read = (id, revision = 1) => ({role:'toolResult',toolName:'inspect_document',toolCallId:id,
-    content:[{type:'text',text:JSON.stringify({revision,hash:'bytes',items:[{index:0,text:'正文'}]})}]})
+    content:[{type:'text',text:JSON.stringify({revision,hash:'bytes',evidenceId:id,items:[{index:0,text:'正文'}]})}]})
   const messages = [read('first'), read('other-revision',2), {...read('failed'),isError:true},
     {...read('write'),toolName:'apply_formatting'}, read('latest')]
   const original = structuredClone(messages)
   const result = await deduplicateDocumentReads(messages)
   assert.equal(JSON.parse(result[0].content[0].text).identicalReadAvailableAt, 'latest')
+  assert.equal(JSON.parse(result[0].content[0].text).evidenceId, 'first')
   assert.deepEqual(result.slice(1), original.slice(1))
   assert.deepEqual(messages, original)
 })
@@ -93,7 +94,47 @@ test('caption target indexes remain a separate namespace', () => {
   assert.deepEqual(projectInspection(data, {view:'figures'}).items, [{index:24,floating:true}])
   assert.equal(projectInspection(data).items[0].index, 0)
 })
-test('skills meet length, structure, UTF-8 and registered-reference requirements', async () => {
+
+test('large tables stay within the model response budget and retain a paged cell lookup', () => {
+  const data = document(['正文'])
+  data.tables = [{ index:0, rows:500, columns:4,
+    cellDetails:Array.from({length:2000}, (_,i)=>({rowIndex:Math.floor(i/4),cellIndex:i%4,gridSpan:1,verticalMerge:null,verticalAlignment:'center'})),
+    rowDetails:Array.from({length:500}, (_,i)=>({rowIndex:i,header:i===0,cells:4})) }]
+  const page = projectInspection(data, {view:'tables'})
+  assert.ok(Buffer.byteLength(JSON.stringify(page)) <= 48_000)
+  assert.equal(page.items[0].index,0)
+  assert.equal(page.items[0].omittedDetails.includes('cellDetails'),true)
+  let offset=0, seen=0
+  do {
+    const cells = projectInspection(data, {view:'tableCells',tableIndex:0,offset,limit:80})
+    assert.ok(Buffer.byteLength(JSON.stringify(cells)) <= 48_000)
+    for (const cell of cells.items) assert.equal(cell.rowIndex*4+cell.cellIndex,seen++)
+    offset=cells.pagination.nextOffset
+  } while (offset !== null)
+  assert.equal(seen,2000)
+})
+
+test('formatting inspection preserves the unreturned paragraph indices under a byte budget', () => {
+  const data = document(['甲','乙','丙','丁'])
+  for (const p of data.paragraphs) p.font={ effectiveFonts:Array.from({length:110}, (_,i)=>({ascii:`Font ${i} ${'x'.repeat(160)}`})) }
+  const result = projectInspection(data,{indices:[3,1,2,0]})
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 48_000)
+  assert.deepEqual([...result.items.map(p=>p.index), ...(result.pagination.remainingIndices ?? [])],[3,1,2,0])
+  assert.ok(result.pagination.remainingIndices.length)
+})
+
+test('an oversized individual item is marked incomplete without stalling the next page', () => {
+  const data = document(['复杂段落', '下一段'])
+  data.paragraphs[0].font = { effectiveFonts: [{ ascii:'x'.repeat(51_000) }] }
+  const page = projectInspection(data, {detail:'formatting',limit:1})
+  assert.ok(Buffer.byteLength(JSON.stringify(page)) <= 48_000)
+  assert.equal(page.items[0].detailsOmitted,true)
+  assert.equal(page.items[0].index,0)
+  assert.equal(page.pagination.complete,false)
+  assert.equal(page.pagination.nextOffset,1)
+  assert.deepEqual(projectInspection(data, {detail:'formatting',offset:page.pagination.nextOffset}).items, [data.paragraphs[1]])
+})
+test('skills use supported mode contracts and registered UTF-8 guidance', async () => {
   const dirs = await readdir(new URL('../docs/skills/', import.meta.url), {withFileTypes:true})
   const skills = dirs.filter(d => d.isDirectory())
   const names = new Set(skills.map(d => d.name))
@@ -103,8 +144,13 @@ test('skills meet length, structure, UTF-8 and registered-reference requirements
     assert.ok(content.replace(/\r\n/g, "\n").includes(`name: ${dir.name}\n`))
     assert.match(content, /[\u4e00-\u9fff]/u)
     assert.ok(!content.includes('\uFFFD'))
+    const cases = await readFile(new URL(`../docs/skills/${dir.name}/references/cases.md`, import.meta.url), 'utf8')
+    assert.match(cases, /^# .+/mu, `${dir.name}: missing case title`)
+    assert.match(cases, /[\u4e00-\u9fff]/u, `${dir.name}: missing Chinese case content`)
+    assert.ok(!cases.includes('\uFFFD'), `${dir.name}: invalid UTF-8 case content`)
     const lines = content.trimEnd().split(/\r?\n/)
-    assert.ok(lines.length >= 70 && lines.length <= 90, `${dir.name}: ${lines.length} lines`)
+    assert.doesNotMatch(content,/execute_format_plan|apply_three_line_table|validate_document/u)
+    if(['docx-academic','docx-toc-sections','docx-formatting','docx-validation'].includes(dir.name)) assert.match(content,/普通|全文|局部/u)
     for (const heading of ['适用范围', '输入与前置检查', '识别与决策', '执行流程', '验收要求', '案例与失败边界']) {
       assert.ok(lines.includes(`## ${heading}`), `${dir.name}: missing ${heading}`)
     }

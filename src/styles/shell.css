@@ -1,0 +1,13 @@
+/* 应用外壳和主内容区的基础布局。 */
+.app-layout {
+  height: 100dvh;
+  min-height: 480px;
+  display: flex;
+  overflow: hidden;
+  background: var(--studio-surface);
+  position: relative;
+}
+
+.app-layout.has-sidebar-rail-slot {
+  padding-left: 58px;
+}

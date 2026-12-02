@@ -11,6 +11,7 @@ test('long document computation yields to main-thread requests before committing
   const timer = setInterval(() => ticks++, 10)
   const store = {
     exclusive: async (_id, _revision, fn) => fn({ revision: 1 }),
+    assertWritable() {},
     bytes: async () => source,
     taskContext: { getStore: () => undefined },
     commit: async () => {
@@ -32,6 +33,7 @@ test('cancelling active computation never commits its result', async () => {
   let commits = 0
   const store = {
     exclusive: async (_id,_revision,fn)=>fn({revision:1}), bytes:async()=>source,
+    assertWritable() {},
     taskContext:{getStore:()=>undefined}, commit:async()=>{commits++;return {revision:2}},
   }
   const pending = new DocumentWorkflow(store).execute('test',1,{

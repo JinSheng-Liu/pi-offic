@@ -1,7 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {consumeEvents} from '../src/lib/api.ts'
-import {createEditorEventHandler} from '../src/lib/editor-events.ts'
+import {createDraftRefreshQueue} from '../src/lib/editor-events.ts'
+import {mergeExtractedRules} from '../src/lib/template-rule-merge.ts'
+import {createPublicReplyText,publicReplyText} from '../server/public-reply-text.mjs'
+import {parseUserMessage} from '../shared/chat-user-message.ts'
+
+test('history and live chat can display the same original user text',()=>{
+ const envelope='\n[宿主模板任务：{"name":"报告","version":3}]\n内部规则'
+ const selected='[当前编辑器选区提示：此处是提示，按全文执行。]\n'
+ assert.deepEqual(parseUserMessage(selected+'只改第二段'+envelope),{text:'只改第二段',template:{name:'报告',version:3}})
+ assert.equal(parseUserMessage('[继续同一任务；内部状态\n[/宿主继续上下文]\n继续剩余项').text,'继续剩余项')
+ const old='[继续同一任务；内部状态，不重复已提交的操作。]\n原请求\n新补充'
+ assert.equal(parseUserMessage(old,['原请求']).text,'新补充')
+ const literal='保持原样\n[宿主模板任务：无效]\n后续原文'
+ assert.deepEqual(parseUserMessage(literal),{text:literal,template:undefined})
+})
 
 test('SSE preserves Chinese across byte boundaries and CRLF events',async()=>{
  const bytes=new TextEncoder().encode('event: text\r\ndata: {"delta":"中文输出"}\r\n\r\nevent: done\ndata: {"state":"complete"}\n\n')
@@ -13,26 +27,25 @@ test('SSE propagates HTTP errors instead of presenting success',async()=>{
  await assert.rejects(()=>consumeEvents(new Response(JSON.stringify({error:'服务不可用'}),{status:503}),()=>{}),/服务不可用/)
 })
 
-test('editor queue preserves server snapshot order after failure while UI events bypass it',async()=>{
- let release
- const gate=new Promise(resolve=>{release=resolve}),seen=[]
- const handler=createEditorEventHandler(async(event,data)=>{
-  if(event==='text'){seen.push('text');return}
-  seen.push(`start-${data.id}`)
-  if(data.id===1){await gate;throw Error('预览失败')}
-  seen.push(`end-${data.id}`)
- })
- const first=handler('document',{id:1})
- const rejected=assert.rejects(first,/预览失败/)
- const second=handler('document',{id:2})
- const third=handler('document',{id:3})
- await handler('text',{})
- assert.ok(seen.includes('text'))
- assert.equal(seen.includes('start-2'),false)
- release()
- await rejected
- await Promise.all([second,third])
- assert.deepEqual(seen.filter(x=>x!=='text'),['start-1','start-2','end-2','start-3','end-3'])
+test('working draft refresh coalesces notifications without loading intermediate revisions',async()=>{
+ const entered=Promise.withResolvers(),gate=Promise.withResolvers(),seen=[]
+ let wanted=2,loaded=1
+ const queue=createDraftRefreshQueue(async()=>{
+   const requested=wanted
+   seen.push(requested)
+   if(requested===2){entered.resolve();await gate.promise}
+   if(requested===wanted)loaded=requested
+ },()=>loaded<wanted)
+ const first=queue()
+ await entered.promise
+ wanted=3
+ const second=queue()
+ wanted=4
+ const third=queue()
+ gate.resolve()
+ await Promise.all([first,second,third])
+ assert.deepEqual(seen,[2,4])
+ assert.equal(loaded,4)
 })
 
 test('SSE does not block later UI events behind a slow document callback',async()=>{
@@ -95,4 +108,27 @@ test('SSE network failure drains pending preview work before recovery',async()=>
  await rejected
  assert.equal(finished,true)
  assert.equal(stream.locked,false)
+})
+
+test('sample extraction replaces only supplied attributes and treats line spacing as one setting', () => {
+ const draft={body:{font:{name:'宋体',latinName:'Calibri',bold:true},paragraph:{lineSpacing:20,spaceAfter:6}},
+   page:{page:{widthTwips:11906,heightTwips:16838,orientation:'portrait'},margins:{left:1800,top:1000}},furniture:{titlePage:true,evenAndOddHeaders:true}}
+ const sampled={body:{font:{size:12},paragraph:{lineSpacingMultiple:1.5}},page:{margins:{top:0}},furniture:{titlePage:false}}
+ assert.deepEqual(mergeExtractedRules(draft,sampled),{
+   body:{font:{name:'宋体',latinName:'Calibri',bold:true,size:12},paragraph:{spaceAfter:6,lineSpacingMultiple:1.5}},
+   page:{page:draft.page.page,margins:{left:1800,top:0}},furniture:{titlePage:false,evenAndOddHeaders:true},
+ })
+ assert.equal(draft.body.paragraph.lineSpacing,20)
+ assert.deepEqual(mergeExtractedRules(draft,{body:{font:{name:'黑体'}}}).body.font,{name:'黑体',bold:true})
+})
+
+
+test('public reply hides inline reasoning across streamed tags and in history',()=>{
+  const original='已读取<think>内部内容</THINK>。已保存 < 10 项<think>未闭合内容'
+  const expected='已读取。已保存 < 10 项'
+  assert.equal(publicReplyText(original),expected)
+  const stream=createPublicReplyText()
+  const chunks=Array.from(original,character=>stream.push(character))
+  assert.equal(chunks.join('')+stream.finish(),expected)
+  assert.equal(stream.push('普通文本<')+stream.finish(),'普通文本<')
 })

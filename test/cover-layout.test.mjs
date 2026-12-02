@@ -1,9 +1,30 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {paragraphDocument} from './helpers/docx-fixture.mjs'
+import {documentFixture, paragraph, paragraphDocument, richParagraph} from './helpers/docx-fixture.mjs'
 import {unzipSync,zipSync} from 'fflate'
 import {format,inspect} from '../server/engine.mjs'
 import {xml,W,canonical} from '../server/document/package.mjs'
+import {sampleCoverBoundary} from '../server/document/front-matter/cover-pagination.mjs'
+import {referenceRegion} from '../server/document/front-matter/reference-cover.mjs'
+import {applySampleFrontMatter} from '../server/document/front-matter/sample-front-matter.mjs'
+
+test('sample cover mapping commits the reference page boundary to the working draft', () => {
+  const sectionEnd = '<w:p><w:pPr><w:sectPr><w:type w:val="nextPage"/></w:sectPr></w:pPr></w:p>'
+  const makeCover = boundary => documentFixture(paragraph('学位论文封面') + boundary +
+    paragraph('Thesis for a professional degree') + paragraph('Author: Lin') + sectionEnd + paragraph('声明'))
+  const template = makeCover(richParagraph('\f'))
+  const first = applySampleFrontMatter(makeCover(''), template)
+  assert.equal(sampleCoverBoundary(referenceRegion(xml(unzipSync(first.bytes)['word/document.xml']), 'cover').blocks)?.direct, true)
+  const second = applySampleFrontMatter(first.bytes, template)
+  const part = bytes => unzipSync(bytes)['word/document.xml']
+  assert.deepEqual(part(first.bytes), part(second.bytes))
+  assert.deepEqual(part(makeCover('')), part(applySampleFrontMatter(makeCover(''), template, undefined, {preserveCover:true}).bytes))
+  const direct = documentFixture(paragraph('学位论文封面') +
+    richParagraph('Thesis for a professional degree','<w:pageBreakBefore/>') + paragraph('Author: Lin') + sectionEnd + paragraph('声明'))
+  const existing = new TextDecoder().decode(part(applySampleFrontMatter(template,direct).bytes))
+  assert.match(existing, /<w:br w:type="page"/u)
+  assert.doesNotMatch(existing, /<w:pageBreakBefore/u)
+})
 test('cover layout joins title and aligns fields without changing other content',async()=>{
   const source=paragraphDocument(['本科毕业论文（设计）','题    目：基于Spring Boot的系统','设计与实现','学生姓名：     张三   ','学    号：   123456','正文必须保持']),out=await format(source,[{scope:'coverLayout',indices:[1,2,3,4],cover:{widthPt:420,labelWidthPt:154}}])
   const a=unzipSync(source),b=unzipSync(out.bytes),doc=xml(b['word/document.xml'])

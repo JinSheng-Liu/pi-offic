@@ -2,15 +2,19 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {paragraphDocument,documentFixture,paragraph,table} from './helpers/docx-fixture.mjs'
 import {format,inspect} from '../server/engine.mjs'
-import {executeFormatPlan} from '../server/document/format-plan.mjs'
+import {executeFormatPlan} from '../server/document/tasks/format-plan.mjs'
 import {unpack,xml,W} from '../server/document/package.mjs'
-import {auditPlan} from '../server/document/plan-audit.mjs'
+import {auditPlan} from '../server/document/tasks/plan-audit.mjs'
+import {findTextRanges,readOoxmlDocument} from '../server/document/ooxml-reader.mjs'
 import {taskResult} from '../server/task-result.mjs'
 import {DocumentStore} from '../server/store.mjs'
 import {mkdtemp,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {atomicReplace} from '../server/atomic-replace.mjs'
+import {createEvidenceRevalidator} from '../server/task-coordinator.mjs'
+import {refreshChecklistEvidence} from '../server/task-checklist.mjs'
+import {fitTableWidth,fitTableWidths} from '../server/document/tables/table-width.mjs'
 
 test('atomic metadata replacement retries only temporary Windows locks with a finite bound',async()=>{
   let attempts=0;const waits=[]
@@ -32,6 +36,24 @@ test('progress delivery failure cannot relabel or repeat a committed write',asyn
   const report=await executeFormatPlan(store,'d',1,[{label:'字号',operations:[{scope:'indices',indices:[0],font:{size:12}}]}],undefined,progress=>{if(progress.steps[0].state==='committed')throw Error('连接已关闭')})
   assert.equal(writes,1);assert.equal(report.steps[0].state,'committed');assert.equal(report.audit.planTargetsVerified,true)
   assert.ok(report.progressDeliveryFailures>0)
+})
+
+test('template text batching preserves the earlier save when a later range cannot be located', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-template-text-'))
+  t.after(() => rm(root, {recursive:true,force:true,maxRetries:5}))
+  const store = new DocumentStore(root)
+  const {id} = await store.create('字符范围.docx', paragraphDocument(['已知范围', '另一段保持']))
+  const steps = [
+    {label:'已知范围', operations:[{scope:'text',indices:[0],text:'已知',font:{size:16}}]},
+    {label:'无法定位的范围', operations:[{scope:'text',indices:[1],text:'不存在',font:{size:14}}]},
+  ]
+  const report = await executeFormatPlan(store,id,1,steps,undefined,undefined,{groupTemplateFormatting:true})
+  assert.equal(report.state,'partial')
+  assert.equal(report.currentRevision,2)
+  assert.deepEqual(report.steps.map(step => step.state),['committed','failed'])
+  const {paragraphs} = readOoxmlDocument(await store.bytes(id,2))
+  assert.equal(findTextRanges(paragraphs[0],'已知')[0].font.size,16)
+  assert.equal(paragraphs[1].text,'另一段保持')
 })
 
 test('postcommit audit failure returns retained commits and explicit unverified result',async()=>{
@@ -60,7 +82,7 @@ test('table text scope covers all cells without formatting surrounding body; pro
 test('plan commits serially, reports pending work on failure, never claims requirements passed',async()=>{
   const seen=[]
   const store={async apply(id,revision){seen.push(revision);if(revision===3)throw Error('内容保护拒绝');return {document:{revision:revision+1},affected:2}}}
-  const steps=Array.from({length:4},(_,i)=>({label:`步骤${i}`,operations:[{scope:'indices',indices:[0],font:{size:12}}]}))
+  const steps=Array.from({length:4},(_,i)=>({label:`步骤${i}`,operations:[{scope:'indices',indices:[i],font:{size:12}}]}))
   const report=await executeFormatPlan(store,'document',1,steps)
   assert.deepEqual(seen,[1,2,3]);assert.equal(report.state,'partial')
   assert.deepEqual(report.steps.map(s=>s.state),['committed','committed','failed','pending'])
@@ -89,6 +111,20 @@ test('table fitting coordinates grid and cell widths and is repeatable',async()=
   assert.equal(attr(doc.getElementsByTagNameNS(W,'tblW')[0],'w'),total)
   assert.equal(Array.from(doc.getElementsByTagNameNS(W,'tcW')).slice(0,2).reduce((sum,n)=>sum+attr(n,'w'),0),total)
 })
+
+test('batched table fitting matches individual edits and skips unsupported rows without changing them', () => {
+  const supported = table([['A','B']]).replaceAll('9000','10000')
+  const unsupported = supported.replace('<w:tr>','<w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr>')
+  const source = documentFixture(supported + paragraph('表间正文') + unsupported + supported)
+  const requests = [{tableIndex:0}, {tableIndex:1}, {tableIndex:2,maxWidthTwips:7000,fixedLayout:true}]
+  const batch = fitTableWidths(source,requests,undefined,{skipUnsupported:true})
+  const individual = fitTableWidth(fitTableWidth(source,requests[0]).bytes,requests[2],undefined,requests[2])
+  assert.equal(batch.affected,2)
+  assert.deepEqual(unpack(batch.bytes),unpack(individual.bytes))
+  const tablesIn = bytes => xml(unpack(bytes)['word/document.xml']).getElementsByTagNameNS(W,'tbl')
+  assert.equal(tablesIn(batch.bytes)[1].toString(),tablesIn(source)[1].toString())
+  assert.throws(() => fitTableWidths(source,requests), /省略网格/u)
+})
 test('final audit catches earlier target regression and accepts intentional later overrides',async()=>{
   const bytes=documentFixture('<w:p><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>正文</w:t></w:r></w:p>')
   const steps=[{label:'字号',operations:[{scope:'indices',indices:[0],font:{size:10.5}}]}]
@@ -106,16 +142,18 @@ test('formatting plan evidence remains auditable after an unrelated later revisi
   assert.equal(audit.planTargetsVerified, true)
 })
 
-test('adjacent table width steps share one document commit', async () => {
-  const source = documentFixture('<w:tbl><w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:tbl><w:tr><w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>')
-  let writes = 0
-  const store = { bytes: async () => source, apply: async (_id, revision, operations) => { writes++; return { document: { revision: revision + 1 }, affected: operations.length, validation: {} } }, withStep: (_label, run) => run() }
-  const report = await executeFormatPlan(store, 'id', 1, [
-    { label:'表1', operations:[{ scope:'fitTableWidth', tableIndex:0 }] },
-    { label:'表2', operations:[{ scope:'fitTableWidth', tableIndex:1 }] },
-  ], undefined, async () => {})
-  assert.equal(writes, 1)
-  assert.equal(report.steps.length, 1)
+test('adjacent table width steps commit independently and both widths verify', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'table-plan-'))
+  t.after(() => rm(directory, {recursive:true,force:true}))
+  const store = new DocumentStore(directory)
+  const source = documentFixture((table([['A','B']]) + table([['C','D']])).replaceAll('9000','10000'))
+  const doc = await store.create('tables.docx', source)
+  const report = await executeFormatPlan(store, doc.id, 1, [0,1].map(tableIndex => ({
+    label: `表${tableIndex + 1}`, operations: [{scope:'fitTableWidth',tableIndex}],
+  })))
+  assert.equal(report.state,'executed')
+  assert.deepEqual(report.steps.map(step=>step.revision),[2,3])
+  assert.deepEqual(report.audit.verifiedTargets,['table:0.width','table:1.width'])
 })
 test('normal model completion cannot imply validated formatting completion',()=>{
   const result=taskResult('complete',1,2,[{revision:2,summary:'修改'}])
@@ -184,4 +222,85 @@ test('final audit detects column proportions overwritten after fitting', async (
   const bad = await auditPlan(changed.bytes, steps)
   assert.ok(bad.failures.some(check=>check.target.endsWith('columnRatios')))
   assert.equal(bad.planTargetsVerified, false)
+})
+
+test('current draft revalidates unrelated changes but not an overwritten or structurally displaced target', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'task-proof-'))
+  t.after(() => rm(directory, {recursive:true,force:true}))
+  const store = new DocumentStore(directory)
+  const source = documentFixture(paragraph('正文') + paragraph('其他') + paragraph('第三段'))
+  const {id} = await store.create('proof.docx', source)
+  const task = {id:'proof', summary:'设置字号'}
+  await store.beginTask(id,1,task)
+  const operation = (index,size) => ({scope:'indices',indices:[index],font:{size}})
+  const apply = (revision,op) => store.withTask(task,()=>store.apply(id,revision,[op]))
+  await apply(1,operation(0,12))
+  const makeItem = () => ({id:'size',state:'addressed',revision:2,target:'paragraph:0',evidence:{revision:2,auditSteps:[{label:'字号',operations:[operation(0,12)]}]}})
+  const verify = createEvidenceRevalidator({store,id,readInspection:inspect})
+  const item = makeItem()
+  await apply(2,operation(1,16))
+  await refreshChecklistEvidence({items:[item]},3,verify.item)
+  assert.equal(item.state,'addressed')
+  assert.equal(item.revision,3)
+  await apply(3,operation(0,16))
+  await refreshChecklistEvidence({items:[item]},4,verify.item)
+  assert.equal(item.state,'awaitingVerification')
+  await apply(4,operation(0,12))
+  // A missing marker represents a legacy/unknown write; do not infer stable indices from matching values.
+  await store.exclusive(id,5,meta=>store.atomicMetadata({...meta,activeTask:{...meta.activeTask,steps:meta.activeTask.steps.map(step=>step.revision===5?{...step,indicesPreserved:false}:step)}}))
+  assert.equal(await verify.item(makeItem(),5),false)
+})
+
+test('a later heading assignment cannot silently shrink verified body evidence', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'body-proof-'))
+  t.after(() => rm(directory, {recursive:true,force:true}))
+  const store = new DocumentStore(directory)
+  const {id} = await store.create('body.docx', paragraphDocument(['第一段正文','第二段正文']))
+  const task = {id:'body-proof', summary:'核验正文'}
+  await store.beginTask(id,1,task)
+  const operations = [{label:'正文',operations:[{scope:'body',font:{size:12}}]}]
+  const plan = await store.withTask(task,()=>executeFormatPlan(store,id,1,operations))
+  assert.equal(plan.audit.planTargetsVerified,true)
+  assert.deepEqual(plan.audit.verifiedTargets,['paragraph:0.font.size','paragraph:1.font.size'])
+  const item = {state:'addressed',revision:2,target:'paragraph:0.font.size',evidence:{
+    revision:2,auditSteps:operations,auditTargetHash:plan.audit.targetHash,
+  }}
+  await store.withTask(task,()=>store.apply(id,2,[{scope:'indices',indices:[1],style:'Heading1',font:{size:16}}]))
+  const verify = createEvidenceRevalidator({store,id,readInspection:inspect})
+  await refreshChecklistEvidence({items:[item]},3,verify.item)
+  assert.equal(item.state,'awaitingVerification')
+  const [rechecked] = await verify.plans([{...plan,operations}],3)
+  assert.equal(rechecked.audit.planTargetsVerified,false)
+})
+
+test('plan audits the body targets actually written before a later heading step', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'plan-targets-'))
+  t.after(() => rm(directory, {recursive:true,force:true}))
+  const store = new DocumentStore(directory)
+  const {id} = await store.create('plan.docx', paragraphDocument(['第一段正文','第二段正文']))
+  const report = await executeFormatPlan(store,id,1,[
+    {label:'正文',operations:[{scope:'body',font:{size:12}}]},
+    {label:'标题',operations:[{scope:'indices',indices:[1],style:'Heading1'}]},
+  ])
+  assert.equal(report.audit.planTargetsVerified,true)
+  assert.ok(report.audit.verifiedTargets.includes('paragraph:1.font.size'))
+})
+
+test('a real table conversion invalidates positional proof even if the checked value still matches', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'structure-proof-'))
+  t.after(() => rm(directory, {recursive:true,force:true}))
+  const store = new DocumentStore(directory)
+  const task = {id:'structure-proof',summary:'核验字号'}
+  const tabRow = (a,b) => `<w:p><w:r><w:t>${a}</w:t><w:tab/><w:t>${b}</w:t></w:r></w:p>`
+  const {id} = await store.create('table.docx', documentFixture(paragraph('正文') + tabRow('甲','乙') + tabRow('丙','丁') + paragraph('末段')))
+  await store.beginTask(id,1,task)
+  const operations = [{scope:'indices',indices:[0],font:{size:12}}]
+  await store.withTask(task,()=>store.apply(id,1,operations))
+  await store.withTask(task,()=>store.apply(id,2,[{scope:'tabularText',indices:[1,2]}]))
+  const current=await inspect(await store.bytes(id,3))
+  assert.equal(current.tables.length,1)
+  assert.equal(current.paragraphs.at(-1).index,5)
+  assert.equal(current.paragraphs[0].font.size,12)
+  const proof={target:'paragraph:0.font.size',evidence:{revision:2,auditSteps:[{label:'字号',operations}]}}
+  assert.equal(await createEvidenceRevalidator({store,id,readInspection:inspect}).item(proof,3),false)
 })

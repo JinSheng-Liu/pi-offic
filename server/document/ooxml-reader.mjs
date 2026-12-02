@@ -1,5 +1,5 @@
 import { unpack, xml, W, problem } from './package.mjs'
-import { createListMarkerReader } from './list-markers.mjs'
+import { createListMarkerReader } from './directory/list-markers.mjs'
 
 export const children = node => Array.from(node?.childNodes || []).filter(n => n.nodeType === 1)
 export const child = (node, name) => children(node).find(n => n.namespaceURI === W && n.localName === name)
@@ -37,6 +37,15 @@ export function propertyBag(node) {
 function merge(base, overlay) {
   const result = structuredClone(base)
   for (const [key, value] of Object.entries(overlay || {})) {
+    if (key === 'ind' && result.ind) {
+      const points = ['firstLine', 'hanging']
+      const characters = ['firstLineChars', 'hangingChars']
+      if (characters.some(attribute => Object.hasOwn(value, attribute))) {
+        for (const attribute of [...points, ...characters]) delete result.ind[attribute]
+      } else if (points.some(attribute => Object.hasOwn(value, attribute))) {
+        for (const attribute of points) delete result.ind[attribute]
+      }
+    }
     result[key] = { ...result[key], ...value }
     if (key === 'rFonts') for (const [slot, theme] of [['ascii','asciiTheme'],['hAnsi','hAnsiTheme'],['eastAsia','eastAsiaTheme'],['cs','cstheme']]) {
       if (Object.hasOwn(value, slot) && !Object.hasOwn(value, theme)) delete result[key][theme]
@@ -107,6 +116,7 @@ export function readOoxmlDocument(bytes, { resolveListMarkers = false } = {}) {
     return result
   }
   const nodes = paragraphNodes(body)
+  const tableIndices = new Map(Array.from(body.getElementsByTagNameNS(W, 'tbl')).map((table, index) => [table, index]))
   const cellCache = new Map()
   const ancestor = (node, name) => { for (let p = node.parentNode; p && p !== body; p = p.parentNode) if (p.namespaceURI === W && p.localName === name) return p }
   const tocInstructions = []
@@ -170,11 +180,16 @@ export function readOoxmlDocument(bytes, { resolveListMarkers = false } = {}) {
     }
     const spacing = effective.spacing || {}, indent = effective.ind || {}
     const points = n => Number(n || 0) / 20
+    const characterIndent = indent.hangingChars !== undefined ? -Number(indent.hangingChars) / 100
+      : indent.firstLineChars !== undefined ? Number(indent.firstLineChars) / 100 : undefined
+    const hasPointIndent = indent.hanging !== undefined || indent.firstLine !== undefined
     const level = Number(effective.outlineLvl?.val ?? 9)
     const outlineLevel = level >= 0 && level < 9 ? level + 1 : 10
     const format = { alignment: ({center:'Centered',right:'Right',both:'Justified',distribute:'Justified'})[effective.jc?.val] || 'Left',
       leftIndent: points(indent.left ?? indent.start), rightIndent: points(indent.right ?? indent.end),
       firstLineIndent: indent.hanging === undefined ? points(indent.firstLine) : -points(indent.hanging),
+      ...(characterIndent !== undefined && (characterIndent !== 0 || !hasPointIndent)
+        ? { firstLineIndentChars: characterIndent } : {}),
       spaceBefore: points(spacing.before), spaceAfter: points(spacing.after), lineSpacing: points(spacing.line), outlineLevel }
     const cell = ancestor(node, 'tc')
     let tableNestingLevel = 0
@@ -182,11 +197,13 @@ export function readOoxmlDocument(bytes, { resolveListMarkers = false } = {}) {
     if (cell && !cellCache.has(cell)) {
       const row = ancestor(cell, 'tr'), table = ancestor(row, 'tbl'), width = child(child(cell, 'tcPr'), 'tcW')
       const header = child(child(row, 'trPr'), 'tblHeader')
-      cellCache.set(cell, { tc: cell, rowIndex: children(table).filter(n => n.localName === 'tr').indexOf(row),
+      cellCache.set(cell, { tc: cell, tableIndex: tableIndices.get(table), rowIndex: children(table).filter(n => n.localName === 'tr').indexOf(row),
         cellIndex: children(row).filter(n => n.localName === 'tc').indexOf(cell), parentRow: { isHeader: Boolean(header) && enabled(attr(header)) },
         width: attr(width, 'type') === 'dxa' ? Number(attr(width, 'w')) / 20 : 0, text: textOf(cell) })
     }
     return { nodeId: `body-${index}`, styleId, styleName: attr(child(definitions.get(styleId), 'name')) || styleId,
+      defaultParagraphStyleSize: styleId === defaultStyle ? fontOf(style.r).size : undefined,
+      inheritsParagraphStyleSize: runs.some(({value:{rPr}}) => rPr.sz === undefined && styleProperties(rPr.rStyle?.val).r.sz === undefined),
       styleEmphasis: { bold: fontOf(baseR).bold, italic: fontOf(baseR).italic }, generatedToc,
       text, runs, font: commonFont(runs, fontOf(markR)), p: { pPr: direct }, effectivePPr: effective, effectiveMarkFonts: markR.rFonts || {},
       ...format, format, tableNestingLevel, parentTableCell: cellCache.get(cell),

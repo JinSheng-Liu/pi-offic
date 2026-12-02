@@ -1,0 +1,446 @@
+.chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0 14px 16px;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-top-fade {
+  position: sticky;
+  top: 0;
+  height: 16px;
+  flex: 0 0 16px;
+  margin: 0 -14px;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(to bottom, var(--studio-surface) 18%, transparent 100%);
+  transition: opacity 0.18s ease;
+}
+
+.chat-top-fade.is-visible {
+  opacity: 1;
+}
+
+/* 空状态 */
+.chat-empty {
+  margin: auto 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 24px 8px;
+}
+
+.chat-empty-mascot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.empty-kicker {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--studio-muted);
+  padding: 0 2px;
+}
+
+.preset-box {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  max-width: 292px;
+}
+
+.preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.preset-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  font-size: 12.5px;
+  background: var(--studio-control-bg);
+  border: 1px solid var(--studio-control-border);
+  border-radius: 8px;
+  color: var(--studio-text);
+  cursor: pointer;
+  transition: background 0.15s var(--ease-ink), border-color 0.15s var(--ease-ink), color 0.15s ease;
+  text-align: left;
+}
+
+.preset-item:hover {
+  background: var(--studio-control-hover);
+  border-color: var(--studio-border-strong);
+}
+
+.preset-chevron {
+  color: var(--studio-muted);
+  opacity: 0.55;
+  flex-shrink: 0;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.preset-item:hover .preset-chevron {
+  opacity: 1;
+  transform: translateX(1.5px);
+}
+
+/* 对话流 */
+.chat-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.turn-row {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  animation: turn-enter 0.26s var(--ease-paper) backwards;
+}
+
+@keyframes turn-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.user-bubble-container {
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+}
+
+.user-bubble {
+  max-width: 88%;
+  background: var(--studio-subtle);
+  border: 1px solid var(--studio-border);
+  border-radius: 14px 14px 4px 14px;
+  padding: 9px 13px;
+}
+
+.user-template {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 0 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--studio-accent-soft);
+  color: var(--studio-accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.user-content {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--studio-text);
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+/* Agent 回合容器 */
+.agent-turn-container {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 100%;
+}
+
+.agent-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  padding: 0 1px;
+}
+
+.agent-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.agent-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--studio-text);
+}
+
+.agent-end-badge {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--studio-subtle);
+  color: var(--studio-muted);
+}
+
+.agent-end-badge.is-warn {
+  background: var(--studio-accent-soft);
+  color: var(--studio-accent);
+}
+
+.chat-follow-latest {
+  position: sticky;
+  top: 12px;
+  align-self: end;
+  margin-bottom: -28px;
+  z-index: 4;
+  flex: none;
+  background: var(--studio-surface);
+}
+
+.trace-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.checklist-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--studio-subtle);
+}
+
+.checklist-item[data-state='needsDecision'],
+.checklist-item[data-state='blocked'],
+.checklist-item[data-state='error'] {
+  background: var(--studio-danger-soft);
+}
+
+.checklist-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.checklist-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--studio-text);
+  word-break: break-word;
+}
+
+.checklist-state {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--studio-surface);
+  color: var(--studio-muted);
+}
+
+.checklist-state[data-state='complete'],
+.checklist-state[data-state='addressed'] {
+  color: var(--studio-success);
+}
+
+.checklist-state[data-state='needsDecision'],
+.checklist-state[data-state='blocked'],
+.checklist-state[data-state='error'] {
+  color: var(--studio-danger);
+}
+
+.checklist-detail {
+  margin: 0 0 0 20px;
+  font-size: 11px;
+  line-height: 1.52;
+  color: var(--studio-muted);
+  word-break: break-word;
+}
+
+/* 正文 Markdown 排版 */
+.studio-prose {
+  font-size: 13px;
+  line-height: 1.72;
+  color: var(--studio-text);
+  word-break: break-word;
+  padding: 2px 0;
+}
+
+.studio-prose.is-streaming :deep(> :last-child)::after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 13px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  border-radius: 1px;
+  background: var(--studio-accent);
+  animation: caret-blink 0.9s ease-in-out infinite;
+}
+
+@keyframes caret-blink {
+  0%, 100% {
+    opacity: 0.9;
+  }
+  50% {
+    opacity: 0.15;
+  }
+}
+
+.studio-prose :deep(p) {
+  margin: 0 0 8px;
+}
+
+.studio-prose :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.studio-prose :deep(h1),
+.studio-prose :deep(h2),
+.studio-prose :deep(h3),
+.studio-prose :deep(h4) {
+  margin: 12px 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--studio-text);
+}
+
+.studio-prose :deep(ul),
+.studio-prose :deep(ol) {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+}
+
+.studio-prose :deep(li) {
+  margin-bottom: 3px;
+}
+
+.studio-prose :deep(code) {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--studio-subtle);
+  border: 1px solid var(--studio-border);
+}
+
+.studio-prose :deep(pre) {
+  background: var(--studio-subtle);
+  border: 1px solid var(--studio-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  font-size: 11.5px;
+  margin: 6px 0;
+}
+
+.studio-prose :deep(pre code) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.studio-prose :deep(blockquote) {
+  margin: 6px 0;
+  padding-left: 10px;
+  border-left: 2.5px solid var(--studio-accent);
+  color: var(--studio-muted);
+}
+
+.studio-prose :deep(table) {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 11.5px;
+}
+
+.studio-prose :deep(th),
+.studio-prose :deep(td) {
+  border: 1px solid var(--studio-border);
+  padding: 5px 7px;
+  text-align: left;
+}
+
+.studio-prose :deep(th) {
+  background: var(--studio-subtle);
+  font-weight: 600;
+}
+
+/* 回复复制 */
+.turn-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-height: 22px;
+  margin-top: 2px;
+}
+
+.turn-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.turn-row:hover .turn-actions,
+.turn-row:focus-within .turn-actions {
+  opacity: 1;
+}
+
+.action-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--studio-muted);
+  background: transparent;
+  border: 0;
+  padding: 2px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.action-button:hover {
+  background: var(--studio-control-bg);
+  color: var(--studio-text);
+}
+
+.text-success {
+  color: var(--studio-success);
+}
+
+@media (hover: none) {
+  .turn-actions {
+    opacity: 0.78;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-prose.is-streaming :deep(> :last-child)::after {
+    animation: none;
+  }
+}

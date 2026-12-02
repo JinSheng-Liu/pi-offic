@@ -1,0 +1,144 @@
+import { legacyTemplateRuleLabels, templateRuleLabels, textRuleIds } from '../../../shared/layout-template-ranges.ts'
+import { documentCoverage } from '../front-matter/coverage.mjs'
+import { signatureParagraphs } from '../front-matter/front-matter-roles.mjs'
+
+const manualHeading = /^(?:第[一二三四五六七八九十百零〇\d]+[章节篇]|\d+(?:[.．]\d+){1,3}(?:\s|[、.．]|(?=\p{Script=Han}))|[一二三四五六七八九十百]+[、.．])/u
+export const layoutRuleLabel = id => templateRuleLabels[id] || legacyTemplateRuleLabels[id]
+
+export function keywordLabel(text) {
+  const match = /^\s*(关[ \t　]*键[ \t　]*[词字]|key[ \t]*words|mots[ -]clés)([ \t　]*[:：])?(?=$|\s)/iu.exec(text)
+    || /^\s*(关[ \t　]*键[ \t　]*[词字]|key[ \t]*words|mots[ -]clés)([ \t　]*[:：])/iu.exec(text)
+  if (!match) return
+  const language = match[1].startsWith('关') ? 'chinese' : /^mots/iu.test(match[1]) ? 'french' : 'english'
+  return {language, text:match[1]+(match[2]||''), content:text.slice(match[0].length).trim()}
+}
+
+export function keywordRanges(paragraph) {
+  if (paragraph.textTruncated || /[\r\n\f\u000b\u000e]/u.test(paragraph.text)) return []
+  const label = keywordLabel(paragraph.text)
+  if (!label) return []
+  return [[`${label.language}KeywordLabel`, label.text],
+    ...(label.content && label.language !== 'french' ? [[`${label.language}Keywords`, label.content]] : [])]
+}
+const chapterTitle = /^(?:第[一二三四五六七八九十百零〇\d]+章(?:\s+|[、.．])\S|(?:1\s*[、.．]?\s*)?(?:绪论|引言)$|Introduction$|Chapter\s+\d+\s+\S)/iu
+const labelledTitle = /^(论文题目|论文题名|中文题目|英文题目|英文题名|Title)\s*[:：][ \u3000]*(\S.*)$/iu
+const catalogueStyle = /^(?:(?:[一二三四五六七八九\d]级目录|目录\s*\d+)|TOC\s*\d*|Table of Figures)$/iu
+const listHeadings = [
+  ['figureListHeading', /^(?:插图|插图清单|图目录|ListofFigures|TableofFigures)$/iu],
+  ['tableListHeading', /^(?:表格|附表清单|表目录|ListofTables)$/iu],
+]
+const abstractHeadingIds = new Map([['abstract', 'chineseAbstractHeading'], ['englishAbstract', 'englishAbstractHeading']])
+const researchRecord = /^攻读(?:硕士|博士|学位)(?:学位)?期间(?:的)?(?:科研情况|研究成果|科研成果|发表的论文)$/u
+const protectedBack = new Set(['acknowledgments','appendix','researchRecord'])
+
+export function thesisLayout(data, coverage = documentCoverage(data)) {
+  const markers = new Map(coverage.regions.filter(item => item.region !== 'body').flatMap(item => item.headingIndices.map(index => [index, item.region])))
+  for (const p of data.paragraphs) if (p.role==='heading' && researchRecord.test(p.text.replace(/\s/gu,''))) markers.set(p.index,'researchRecord')
+  const first = name => coverage.regions.find(item=>item.region===name&&item.status==='identified')?.headingIndices[0]
+  const toc = first('toc'), cover = first('cover')
+  const abstract = Math.min(first('abstract')??Infinity, first('englishAbstract')??Infinity)
+  const hasFront = toc !== undefined || cover !== undefined || Number.isFinite(abstract)
+  const after = toc ?? (Number.isFinite(abstract)?abstract:cover)
+  const chapter = hasFront ? data.paragraphs.find(p=>p.index>after && p.role==='heading' && p.heading===1 && !p.tableNestingLevel &&
+    !catalogueStyle.test(p.styleName??'') && !/\t\s*\d+\s*$/u.test(p.text) && chapterTitle.test(p.text.trim()))?.index : undefined
+  const coverEnd = Math.min(abstract, toc??Infinity, chapter??Infinity, (data.sections?.[0]?.paragraphRange?.last??Infinity)+1)
+  const titles = new Map(), duplicate = new Set()
+  // Prefer explicit label + a bounded front region, not font size or guessed page number.
+  if (Number.isFinite(coverEnd) && hasFront) for (const p of data.paragraphs.slice(0,Math.min(coverEnd,100))) {
+    if (p.tableNestingLevel || p.inlinePictureCount || p.textTruncated || /[\t\r\n\f\u000b\u000e]/u.test(p.text)) continue
+    const m = labelledTitle.exec(p.text.trim())
+    if (!m || /^[（(]|^_+$/u.test(m[2])) continue
+    const role = /^(?:英文|Title)/iu.test(m[1])?'englishTitle':'title'
+    if (titles.has(role)) duplicate.add(role)
+    titles.set(role,{index:p.index,text:m[2].trim(),id:role})
+  }
+  return { markers, toc, cover, chapter, titles:[...titles.values()].filter(title=>!duplicate.has(title.id)) }
+}
+
+export function templateTableIndices(data, layout = thesisLayout(data)) {
+  const eligible = new Set((data.tables ?? []).filter(table=>!table.equationLayout).map(table=>table.index))
+  if (layout.chapter === undefined && layout.toc === undefined) return eligible
+  const byTable = Map.groupBy(data.cells ?? [], cell => cell.tableIndex)
+  return new Set([...byTable].flatMap(([index,cells]) => {
+    const paragraphs = cells.flatMap(cell=>cell.paragraphIndices??[])
+    return eligible.has(index) && paragraphs.length && paragraphs.every(i=>i>=layout.chapter) ? [index] : []
+  }))
+}
+
+const proseWithOutline = p => p.role==='heading' && /^(?:Normal|正文)$/iu.test(p.styleName??'') &&
+  /^第[一二三四五六七八九十百零〇\d]+章[^\s、.．]/u.test(p.text.trim()) && /[。！？；]$/u.test(p.text.trim())
+export function layoutTemplateRoles(data, modern, rules) {
+  const layout = thesisLayout(data)
+  const { markers, toc, chapter } = layout
+  const sectionHeadings = new Map()
+  if (modern) {
+    for (const [region, id] of abstractHeadingIds) {
+      const matches = [...markers].filter(([, value]) => value === region)
+      if (matches.length === 1) sectionHeadings.set(matches[0][0], id)
+    }
+    if (toc !== undefined) sectionHeadings.set(toc, 'contentsHeading')
+    if (toc !== undefined && chapter !== undefined) {
+      for (const [id, pattern] of listHeadings) {
+        const candidates = data.paragraphs.filter(p => p.index > toc && p.index < chapter && p.role === 'heading' &&
+          !p.tableNestingLevel && !catalogueStyle.test(p.styleName ?? '') && pattern.test(p.text.replace(/\s/gu, '')))
+        if (candidates.length === 1) sectionHeadings.set(candidates[0].index, id)
+      }
+    }
+  }
+  const coverTitles = new Map(modern ? layout.titles.map(title=>[title.index,title.id]) : [])
+  const captions = new Map((data.captions || []).map(caption => [caption.index, caption.kind]))
+  const equationTables = new Set((data.tables ?? []).filter(table=>table.equationLayout).map(table=>table.index))
+  const equationParagraphs = new Set((data.cells ?? []).filter(cell=>equationTables.has(cell.tableIndex))
+    .flatMap(cell=>cell.paragraphIndices ?? []))
+  const roles = new Map()
+  const signatures = signatureParagraphs(data.paragraphs)
+  let region
+  let boundedAbstract = false
+
+  for (const [position, paragraph] of data.paragraphs.entries()) {
+    const { index, role, heading, text, style, styleName } = paragraph
+    if (signatures.has(index)) continue
+    if (coverTitles.has(index)) { roles.set(index,coverTitles.get(index)); continue }
+    if (sectionHeadings.has(index)) roles.set(index, sectionHeadings.get(index))
+    if (role==='toc' || catalogueStyle.test(styleName??'') || (toc!==undefined && index>=toc && (chapter===undefined || index<chapter))) continue
+    if (index===chapter) region = undefined
+    if (markers.has(index)) {
+      region = markers.get(index)
+      if (region === 'abstract' || region === 'englishAbstract') {
+        boundedAbstract = data.paragraphs.slice(position + 1).some(p => markers.has(p.index) || p.role === 'heading')
+      }
+    } else if (role === 'heading' && !(modern && protectedBack.has(region))) region = undefined
+
+    if (region) {
+      const contents = !markers.has(index) && ['unclassified-text', 'list'].includes(role) && text.trim()
+      if (modern && region === 'references' && contents) roles.set(index, 'references')
+      else if (modern && (region === 'abstract' || region === 'englishAbstract') && boundedAbstract && contents) {
+        const chinese = region === 'abstract'
+        const keyword = keywordLabel(text)?.language === (chinese ? 'chinese' : 'english')
+        const abstractRole = chinese ? 'chineseAbstract' : 'englishAbstract'
+        if (keyword) roles.set(index, chinese ? 'chineseKeywordLine' : 'englishKeywordLine')
+        else roles.set(index, rules && !rules[abstractRole] ? 'abstract' : abstractRole)
+      }
+      else if (modern && region === 'cover' && role === 'title') roles.set(index, /^subtitle$/i.test(style) ? 'subtitle' : 'title')
+      continue
+    }
+    if (modern && chapter!==undefined && index<chapter && role!=='title') continue
+    if (modern && chapter!==undefined && proseWithOutline(paragraph)) continue
+    if (role === 'title') roles.set(index, /^subtitle$/i.test(style) ? 'subtitle' : 'title')
+    if (role === 'heading') roles.set(index, `heading${heading}`)
+    if (role === 'table' && text.trim() && !equationParagraphs.has(index)) roles.set(index, 'tableText')
+    if (role === 'caption') {
+      if (!modern) roles.set(index, 'caption')
+      else if (captions.get(index) === 'figure') roles.set(index, 'figureCaption')
+      else if (captions.get(index) === 'table') roles.set(index, 'tableCaption')
+    }
+    if (role === 'unclassified-text') {
+      const styleLabel = modern && style?.startsWith('PiStyle')
+        ? styleName?.replace(/ · [0-9a-f]{6}$/u, '').split('·').at(-1) : null
+      const styledRole = styleLabel && textRuleIds.find(id => layoutRuleLabel(id) === styleLabel)
+      const candidate = text.trim()
+      roles.set(index, styledRole || (manualHeading.test(candidate) && !/[。！？；!?;]$/u.test(candidate) ? 'unknown' : 'body'))
+    }
+  }
+  return roles
+}

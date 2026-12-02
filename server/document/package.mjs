@@ -45,6 +45,14 @@ export function unpack(bytes) {
   return parts
 }
 
+// Distinguish ZIP container metadata from actual package parts. Never ignore
+// changed relationships, styles, fields, or binary parts to infer a no-op.
+export function sameDocumentParts(before, after) {
+  if (digest(before)===digest(after)) return true
+  const a=unpack(before),b=unpack(after),paths=Object.keys(a)
+  return paths.length===Object.keys(b).length && paths.every(path=>Object.hasOwn(b,path)&&Buffer.from(a[path]).equals(b[path]))
+}
+
 export function xml(bytes) {
   const source = new TextDecoder().decode(bytes)
   if (/<!DOCTYPE|<!ENTITY/i.test(source)) throw problem('文档包含不支持的 XML 实体声明')
@@ -87,14 +95,18 @@ export function canonical(node, formatting = false) {
   return createHash('sha256').update(JSON.stringify([node.namespaceURI || '', node.localName, attributes, children])).digest('hex')
 }
 
-export function compareProtected(before, after, { formatting = true } = {}) {
-  const a = unpack(before), b = unpack(after)
+export function compareProtected(before, after, options) {
+  return compareProtectedParts(unpack(before), unpack(after), options)
+}
+
+// Internal comparison of parts already validated by unpack().
+export function compareProtectedParts(a, b, { formatting = true } = {}) {
   // ZIP directory markers are optional; only actual files are document parts.
   const missing = Object.keys(a).filter(name => !name.endsWith('/') && !b[name])
   if (missing.length) throw problem(`保存会丢失文档部分：${missing.join(', ')}`, 422)
   for (const name of Object.keys(a)) {
     if (name.endsWith('/')) continue
-    if (digest(a[name]) === digest(b[name])) continue
+    if (a[name] === b[name] || digest(a[name]) === digest(b[name])) continue
     if (!formatting && name === 'word/document.xml') continue
     if (formatting && name === 'word/document.xml') {
       if (canonical(xml(a[name]).documentElement, true) !== canonical(xml(b[name]).documentElement, true))
@@ -114,6 +126,22 @@ export function compareProtected(before, after, { formatting = true } = {}) {
     }
   }
   return { status: 'passed', checks: ['DOCX 包可读', '原有部分保留', ...(formatting ? ['正文结构保持', '非目标部分保持'] : [])],
-    limitations: ['未验证 Microsoft Word 排版效果', ...(formatting ? [] : ['手动编辑仅验证包完整性，不验证内容一致性'])] }
+    limitations: ['未核验实际页面显示', ...(formatting ? [] : ['手动编辑仅验证包完整性，不验证内容一致性'])] }
+}
+
+// The browser may intentionally change editable stories and formatting. Preserve
+// the metadata and auxiliary stories that the workspace does not edit.
+export function compareManualSave(before, after) {
+  const a = unpack(before), b = unpack(after)
+  const missing = Object.keys(a).filter(name => !name.endsWith('/') && !b[name])
+  if (missing.length) throw problem(`保存会丢失文档部分：${missing.join(', ')}`, 422)
+  for (const name of Object.keys(a)) {
+    if (!/^(?:docProps\/custom\.xml$|customXml\/|word\/(?:comments[^/]*|people|footnotes|endnotes)\.xml$)/iu.test(name) || name.endsWith('/')) continue
+    if (digest(a[name]) === digest(b[name])) continue
+    if (/\.(?:xml|rels)$/iu.test(name) && canonical(xml(a[name]).documentElement) === canonical(xml(b[name]).documentElement)) continue
+    throw problem(`手动保存会改变未编辑的文档部件：${name}。原工作稿未修改。`, 422)
+  }
+  return { checks: ['DOCX 包可读', '原有部分保留', '自定义属性、批注和注释部件保持'],
+    limitations: ['手动编辑不验证正文内容一致性或全部 OOXML 结构保持'] }
 }
 

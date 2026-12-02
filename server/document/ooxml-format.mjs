@@ -1,4 +1,4 @@
-import { XMLSerializer } from '@xmldom/xmldom'
+import { encodeXml } from './word-parts.mjs'
 import { zipSync } from 'fflate'
 import { unpack, xml, W, problem } from './package.mjs'
 import { paragraphNodes, children, child, textOf } from './ooxml-reader.mjs'
@@ -56,12 +56,16 @@ export function applyFontProperties(pr, font = {}) {
 
 export function applyParagraphProperties(pr, paragraph = {}) {
   if (paragraph.alignment) set(pr, 'jc', { val: ({Left:'left',Right:'right',Centered:'center',Center:'center',Justified:'both',Justify:'both'})[paragraph.alignment] })
-  for (const [key, attribute] of Object.entries({leftIndent:'left',rightIndent:'right',firstLineIndent:'firstLine'})) {
+  for (const [key, attribute] of Object.entries({leftIndent:'left',rightIndent:'right',firstLineIndent:'firstLine',firstLineIndentChars:'firstLineChars'})) {
     if (paragraph[key] === undefined) continue
     const node = ensureChild(pr, 'ind')
-    if (key === 'firstLineIndent') {
+    if (key === 'firstLineIndent' || key === 'firstLineIndentChars') {
       for (const old of ['firstLine','hanging','firstLineChars','hangingChars']) node.removeAttributeNS(W, old)
-      node.setAttributeNS(W, paragraph[key] < 0 ? 'w:hanging' : 'w:firstLine', String(Math.round(Math.abs(paragraph[key]) * 20)))
+      const chars = key === 'firstLineIndentChars'
+      const name = paragraph[key] < 0 ? (chars ? 'hangingChars' : 'hanging') : attribute
+      node.setAttributeNS(W, `w:${name}`, String(Math.round(Math.abs(paragraph[key]) * (chars ? 100 : 20))))
+      // A zero character value cancels a nonzero character indent from the style.
+      if (!chars) node.setAttributeNS(W, paragraph[key] < 0 ? 'w:hangingChars' : 'w:firstLineChars', '0')
     } else {
       node.setAttributeNS(W, `w:${attribute}`, String(Math.round(paragraph[key] * 20)))
       node.removeAttributeNS(W, `${attribute}Chars`)
@@ -133,6 +137,6 @@ export function formatOoxmlParagraphs(bytes, targets, signal) {
       }
     }
   }
-  parts['word/document.xml'] = new TextEncoder().encode(new XMLSerializer().serializeToString(doc))
+  parts['word/document.xml'] = encodeXml(doc)
   return Buffer.from(zipSync(parts))
 }

@@ -5,12 +5,10 @@ import { format } from '../server/engine.mjs'
 import { unpack, xml, W, digest } from '../server/document/package.mjs'
 
 // Replay captured tool arguments without a model call or changing the user's revision.
-const input = process.argv[2]
-if (!input) throw new Error('Usage: node scripts/replay-format-task.mjs <captured-task.json>')
+const [input, sourcePath] = process.argv.slice(2)
+if (!input || !sourcePath) throw new Error('Usage: node scripts/replay-format-task.mjs <captured-task.json> <input.docx>')
 const task = JSON.parse(await readFile(input, 'utf8'))
-const root = dirname(dirname(dirname(task.session)))
-const metadata = JSON.parse(await readFile(join(root, 'metadata.json'), 'utf8'))
-const source = await readFile(join(root, metadata.versions[0].file))
+const source = await readFile(sourcePath)
 const started = Date.now()
 const result = await format(source, task.args.operations)
 const before = unpack(source), after = unpack(result.bytes)
