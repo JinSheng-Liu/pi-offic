@@ -2,26 +2,17 @@ import { writeFile, appendFile, mkdir } from 'node:fs/promises'
 import { Agent } from '@earendil-works/pi-agent-core'
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions'
 import { SessionManager } from '../vendor/pi/packages/coding-agent/src/core/session-manager.ts'
-import { loadSkillsFromDir } from '../vendor/pi/packages/coding-agent/src/core/skills.ts'
 import { diagnosticFetch } from './model-transport.mjs'
+import { createDocumentToolset } from './document-toolset.mjs'
 import { attachPiSession } from './pi-session.mjs'
 import { createInspectionReader } from './document/inspection-cache.mjs'
 import { budgetDocumentContext, inspectModelPayload } from './document/tasks/read-context.mjs'
-import { join, resolve } from 'node:path'
-import { inspect, problem } from './engine.mjs'
+import { join } from 'node:path'
+import { inspect } from './engine.mjs'
 import { applyTaskPrompt, buildDocumentSystemPrompt, promptTemplateContext } from './document-prompts.mjs'
 import { buildResumeContext } from './task-coordinator.mjs'
 
 export function createDocumentSessions({root, sessions, initializing, taskChecklists, modelSettings, configuredModel, makeTools}) {
-  let skillCatalog
-  function getSkills() {
-    if (skillCatalog) return skillCatalog
-    const discovered = loadSkillsFromDir({dir:resolve('docs/skills'), source:'project'})
-    if (discovered.diagnostics.length) throw problem('DOCX 技能文件无法载入', 500)
-    skillCatalog = discovered.skills
-    return skillCatalog
-  }
-
   // 同一文稿并发打开时共享初始化结果，避免建立重复会话。
   async function getAgent(id) {
     if (sessions.has(id)) return sessions.get(id)
@@ -39,7 +30,7 @@ export function createDocumentSessions({root, sessions, initializing, taskCheckl
     await mkdir(agentDir, { recursive: true })
     const model = configuredModel(modelSettings)
     const readInspection = createInspectionReader(inspect)
-    const documentTools = makeTools(id, getSkills, readInspection)
+    const toolset = createDocumentToolset(makeTools(id, readInspection), () => taskChecklists.get(id)?.allowedTools)
     const sessionManager = SessionManager.continueRecent(agentDir, join(agentDir, 'sessions'))
     const history = sessionManager.buildSessionContext().messages
     const recordTransport = async event => {
@@ -65,6 +56,10 @@ export function createDocumentSessions({root, sessions, initializing, taskCheckl
                 revision:task.currentRevision,mode:task.intent.mode,template:promptTemplateContext(task.template),selection:task.promptSelection,
                 pageNumbers:task.pageRules?.map(({index,expected}) => ({index,...expected}))})
               payload = applyTaskPrompt(payload,{guidance:task.guidance,snapshot})
+              payload = {...payload, tools:payload.tools.map(tool => {
+                const parameters = toolset.modelParameters(tool.function.name)
+                return {...tool, function:{...tool.function, parameters}}
+              }).filter(tool => tool.function.parameters)}
             }
             const stats=inspectModelPayload(payload)
             if(options?.sessionId===id&&stats.toolCount===0)throw new Error('文档会话工具声明缺失，已停止发送；已保存版本保留，请重新加载会话。')
@@ -75,10 +70,10 @@ export function createDocumentSessions({root, sessions, initializing, taskCheckl
           } })
       },
       toolExecution: 'sequential', sessionId: id })
-    const runtime=await attachPiSession({agent,sessionManager,agentDir,systemPrompt,tools:documentTools,apiKey:modelSettings.apiKey})
+    const runtime=await attachPiSession({agent,sessionManager,agentDir,systemPrompt,tools:toolset.tools,apiKey:modelSettings.apiKey})
     runtime.setThinkingLevel('high')
-    runtime.setActiveToolsByName(runtime.getActiveToolNames().filter(name => !['apply_layout_template','apply_full_format'].includes(name)))
-    const entry = { agent, runtime, sessionManager, readInspection, getSkills, active: false }
+    runtime.setActiveToolsByName(['inspect_document'])
+    const entry = { agent, runtime, sessionManager, readInspection, toolset, active: false }
     sessions.set(id, entry)
     return entry
   }

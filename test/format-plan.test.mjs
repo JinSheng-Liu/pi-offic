@@ -304,3 +304,32 @@ test('a real table conversion invalidates positional proof even if the checked v
   const proof={target:'paragraph:0.font.size',evidence:{revision:2,auditSteps:[{label:'字号',operations}]}}
   assert.equal(await createEvidenceRevalidator({store,id,readInspection:inspect}).item(proof,3),false)
 })
+
+test('candidate previews expose each staged update and are discarded on pause',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'studio-candidate-preview-'))
+  t.after(()=>rm(root,{recursive:true,force:true,maxRetries:5}))
+  const store=new DocumentStore(root)
+  const {id}=await store.create('候选稿.docx',paragraphDocument(['第一段','第二段']))
+  const before=await store.readSnapshot(id,1)
+  const controller=new AbortController()
+  const frames=[]
+  const task={id:'preview-task',publishPreview(frame){frames.push(frame)}}
+  await store.beginTask(id,1,task)
+  let key
+  await assert.rejects(store.withTask(task,()=>store.stageDocument(id,1,'两段字号',controller.signal,async candidate=>{
+    await candidate.apply(id,1,[{scope:'indices',indices:[0],font:{size:14}}],controller.signal)
+    key=frames[0].key
+    const first=store.readCandidatePreview(id,key)
+    assert.equal(first.sequence,1)
+    assert.equal((await inspect(first.bytes)).paragraphs[0].font.size,14)
+    assert.deepEqual((await store.readSnapshot(id,1)).bytes,before.bytes)
+    await candidate.apply(id,2,[{scope:'indices',indices:[1],font:{size:16}}],controller.signal)
+    const second=store.readCandidatePreview(id,key)
+    assert.equal(second.sequence,2)
+    assert.deepEqual((await inspect(second.bytes)).paragraphs.map(p=>p.font.size),[14,16])
+    controller.abort()
+  })),{name:'AbortError'})
+  assert.deepEqual(frames.map(frame=>frame.sequence??frame.ended),[1,2,true])
+  assert.throws(()=>store.readCandidatePreview(id,key),{status:404})
+  assert.deepEqual((await store.readSnapshot(id,1)).bytes,before.bytes)
+})

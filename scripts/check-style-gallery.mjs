@@ -1,3 +1,4 @@
+import { documentModelDelta } from '../test/helpers/document-model-tools.mjs'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -38,14 +39,13 @@ try {
     }
     const script = {
       start: ['style-test-checklist','update_task_checklist',{items:[{id:'first-font',label:'首段字号',state:'pending'}]}],
-      'style-test-checklist': ['style-test-skill','load_document_skill',{name:'docx-formatting'}],
-      'style-test-skill': ['style-test-read-1','inspect_document',{view:'paragraphs',indices:[0]}],
+      'style-test-checklist': ['style-test-read-1','inspect_document',{view:'paragraphs',indices:[0]}],
       'style-test-read-1': ['style-test-read-2','inspect_document',{view:'paragraphs',indices:[0]}],
       'style-test-read-2': ['style-test-format','apply_formatting',{revision:1,operations:[{scope:'indices',indices:[0],font:{size:16}}]}],
     }
     const next = script[stage || 'start']
     const call = next && {index:0,id:next[0],type:'function',function:{name:next[1],arguments:JSON.stringify(next[2])}}
-    const frame=(delta,finish_reason=null)=>`data: ${JSON.stringify({id:'mock-reply',object:'chat.completion.chunk',created:1,model:'test-model',choices:[{index:0,delta,finish_reason}]})}\n\n`
+    const frame=(delta,finish_reason=null)=>`data: ${JSON.stringify({id:'mock-reply',object:'chat.completion.chunk',created:1,model:'test-model',choices:[{index:0,delta:documentModelDelta(delta),finish_reason}]})}\n\n`
     res.writeHead(200,{'content-type':'text/event-stream'})
     const end=formatting
     if (!lastCall) res.write(frame({role:'assistant',reasoning_content:'PRIVATE_VENDOR_TEST',content:`<think>PRIVATE_INLINE_TEST</think>${publicUpdate}`}))
@@ -98,7 +98,8 @@ try {
     configured:true,model:'test-model',baseUrl:`http://127.0.0.1:${model.address().port}/v1`,
   }}),{times:1})
   await page.goto(origin)
-  await page.getByText('1 份文稿暂不可打开，原文件未改动。',{exact:true}).waitFor()
+  await page.getByRole('button',{name:'全部文稿',exact:true}).click()
+  await page.getByText('1 份文稿暂不可读取，原文件未改动。',{exact:true}).waitFor()
   assert.equal(await page.getByText(/合成旧版文稿|旧版存储格式/).count(),0)
   await page.getByRole('button',{name:'模型服务设置',exact:true}).click()
   const settings = page.getByRole('dialog',{name:'模型设置',exact:true})
@@ -367,19 +368,18 @@ try {
     await progress.getByRole('list',{name:'处理步骤'}).getByText('修改文档格式',{exact:true}).waitFor()
     const rows = progress.locator('li')
     assert.deepEqual(await rows.evaluateAll(items=>items.map(row=>row.dataset.kind)),
-      ['reasoning','tool','skill','tool','tool','tool'])
-    assert.deepEqual(await rows.evaluateAll(items=>items.map(row=>row.dataset.state)),Array(6).fill('complete'))
+      ['reasoning','tool','tool','tool','tool'])
+    assert.deepEqual(await rows.evaluateAll(items=>items.map(row=>row.dataset.state)),Array(5).fill('complete'))
     await rows.last().getByText('修改文档格式',{exact:true}).waitFor()
-    await rows.nth(2).getByText('docx-formatting',{exact:true}).waitFor()
-    await rows.nth(3).getByText(/返回 1 项 · 修订 1/).waitFor()
-    await rows.nth(4).getByText(/复用当前修订的读取结果/).waitFor()
+    await rows.nth(2).getByText(/返回 1 项 · 修订 1/).waitFor()
+    await rows.nth(3).getByText(/复用当前修订的读取结果/).waitFor()
     const summary = progress.locator(':scope > summary')
     await summary.press('Enter')
     assert.equal(await progress.getAttribute('open'),null)
     await summary.press('Enter')
     await page.locator('.agent-narration').getByText(publicUpdate,{exact:true}).waitFor()
     assert.equal(await page.getByText('模型说明',{exact:true}).count(),0)
-    const read = rows.nth(3).locator('.agent-tool-detail')
+    const read = rows.nth(2).locator('.agent-tool-detail')
     assert.equal(await read.getAttribute('open'),null)
     assert.equal(await read.locator('pre').first().isVisible(),false)
     await read.locator('summary').press('Enter')
@@ -434,7 +434,8 @@ try {
   assert.ok(await page.locator('.agent-narration').getByText(publicUpdate,{exact:true}).isVisible())
   const finishedSummary = finishedProgress.locator(':scope > summary')
   await finishedSummary.press('Enter')
-  await finishedProgress.getByRole('list',{name:'处理步骤'}).getByText('docx-formatting',{exact:true}).waitFor()
+  await finishedProgress.getByRole('list',{name:'处理步骤'}).getByText('修改文档格式',{exact:true}).waitFor()
+  assert.equal(await finishedProgress.getByText('docx-formatting',{exact:true}).count(),0)
   assert.equal(await finishedProgress.locator('li[aria-current=step]').count(),0)
   if (process.env.QA_AGENT_PANEL_RESULT_SHOT) {
     await page.evaluate(()=>document.activeElement?.blur())

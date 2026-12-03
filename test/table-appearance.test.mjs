@@ -1,3 +1,4 @@
+import { declaredDocumentOperations, documentModelDelta } from './helpers/document-model-tools.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtemp,rm} from 'node:fs/promises'
@@ -211,8 +212,8 @@ test('Pi can format table appearance in either mode and cannot complete with an 
       const chunks=[];for await(const chunk of req)chunks.push(chunk)
       const data=JSON.parse(Buffer.concat(chunks))
       const name=fullMode?'apply_full_format':'apply_formatting'
-      const tool=data.tools.find(entry=>entry.function.name===name)
-      const schema=tool?.function.parameters.properties
+      const tool=declaredDocumentOperations(data.tools).find(entry=>entry.name===name)
+      const schema=tool?.parameters.properties
       assert.ok(fullMode ? schema?.structure.properties.tables : schema?.operations.items.anyOf.some(variant=>variant.properties?.scope?.const==='tableAppearance'))
       let delta={role:'assistant',content:'本次排版已保存。'}, finish='stop'
       if(callCount++===0){
@@ -220,7 +221,7 @@ test('Pi can format table appearance in either mode and cannot complete with an 
         if(omitFill)delete selected.headerFill
         const args=fullMode ? {revision:1,rules:[{role:'heading1',paragraph:{alignment:'Centered'}}],structure:{tables:[{tableIndex:0,appearance:selected}]},skipUncertain:true}
           : {revision:1,operations:[{...op(),appearance:selected}]}
-        delta={role:'assistant',tool_calls:[{index:0,id:'table-write',type:'function',function:{name,arguments:JSON.stringify(args)}}]}
+        delta=documentModelDelta({role:'assistant',tool_calls:[{index:0,id:'table-write',type:'function',function:{name,arguments:JSON.stringify(args)}}]})
         finish='tool_calls'
       }
       res.writeHead(200,{'content-type':'text/event-stream'})

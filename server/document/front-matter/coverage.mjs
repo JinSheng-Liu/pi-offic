@@ -11,7 +11,7 @@ const regionOrder = ['cover', 'authorization', 'declaration', ...regionsByTitle.
 // Evidence inventory, not inferred execution history or visual approval.
 export function documentCoverage(data){
   const paragraphs=data.paragraphs||[]
-  const eligible=paragraphs.filter(p=>!p.tableNestingLevel&&!/^TOC/i.test(p.style||''))
+  const eligible=paragraphs.filter(p=>!p.tableNestingLevel&&!p.linkedDirectoryEntry&&!/^TOC/i.test(p.style||''))
   const classified = eligible.map(p => {
     const text = p.text.replace(/\s/g, '')
     const region = statementRole(text) ?? regionsByTitle.find(([, pattern]) => pattern.test(text))?.[0]

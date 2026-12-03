@@ -10,12 +10,11 @@ import { commitFormatPlan, assertBatchValues } from './document/tasks/format-pla
 import { assertFormatBindings, boundFormatSteps } from './document/tasks/format-checklist.mjs'
 import { auditFrontMatter } from './document/front-matter/front-matter-audit.mjs'
 import { taskChecklistPage } from './task-coordinator.mjs'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { Type } from '@earendil-works/pi-ai'
 import { problem } from './engine.mjs'
 import { validateOperations } from './document/rules.mjs'
-import { projectInspection } from './document/tasks/skill-routing.mjs'
+import { projectInspection } from './document/tasks/project-inspection.mjs'
+import { formatProfiles, readFormatProfile } from './document/tasks/format-profiles.mjs'
 import { applyTaskTemplate } from './document/templates/layout-template.mjs'
 import { fullFormatRoles } from './document/tasks/full-format.mjs'
 import { columnLimits } from './document/sections/section-columns.mjs'
@@ -51,7 +50,7 @@ export function createDocumentToolFactory({
   taskPlans,
   planListeners
 }) {
-  function makeTools(id, getSkills, readInspection) {
+  function makeTools(id, readInspection) {
     const documentTools = [
       nativeNumberingTool(store, id),
       { name: 'audit_numbering', label: '检查编号', description: '只读检查当前文档标题的手工/原生编号、图表题注与公式状态；不创建版本，不代表显示验收。标题与正文混排的条款仍须用inspect_document定点读取。',
@@ -72,23 +71,9 @@ export function createDocumentToolFactory({
           const result=await store.workflow.execute(id,args.revision,{kind,referenceId:args.referenceId,referenceRevision:args.referenceRevision},signal)
           return textResult({revision:result.document.revision,validation:result.validation,writeOutcome:result.hasChanges?'saved':'unchanged'})}
       })),
-      { name: 'load_document_skill', label: '加载排版技能', description: '读取已注册的中文排版技能。传 section=cases 按需读取对应操作案例。',
-        parameters: Type.Object({ name: Type.String(), section: Type.Optional(Type.Literal('cases')) }, { additionalProperties: false }), execute: async (_call, args) => {
-          const skill = getSkills().find(s => s.name === args.name)
-          if (!skill) throw problem('未知技能，请使用当前任务提供的技能名称')
-          if (args.section === 'cases') {
-            try {
-              const content = await readFile(join(skill.baseDir, 'references', 'cases.md'), 'utf8')
-              return textResult({name:skill.name,section:'cases',content})
-            } catch (error) {
-              if (error.code !== 'ENOENT') throw error
-              throw problem('该技能暂无独立案例，请读取技能正文的案例与失败边界。', 404)
-            }
-          }
-          return textResult({ name: skill.name, content: await readFile(join(skill.baseDir, 'SKILL.md'), 'utf8') })
-        } },
-      { name: 'inspect_document', label: '读取文档结构', description: '不传参数只返回概况。按清单选择视图；summary 返回统计与技能建议；paragraphs 返回段落索引，query 按原文关键词或短语搜索段落，indices 一次读取多段目标格式。query 与 indices 不能同传。tables 是表格摘要；tableRows/tableCells 需要 tableIndex，返回行/单元格属性；cells 返回单元格文本与段落索引。pageNumbers 可独立分页。按 nextOffset 或 remainingIndices 继续读取，不把裁剪结果当完整格式。',
+      { name: 'inspect_document', label: '读取文档结构', description: '不传参数只返回概况。按清单选择视图；summary 返回统计；profile 可按需读取所选文档类型模板；paragraphs 返回段落索引，query 按原文关键词或短语搜索段落，indices 一次读取多段目标格式。query 与 indices 不能同传。tables 是表格摘要；tableRows/tableCells 需要 tableIndex，返回行/单元格属性；cells 返回单元格文本与段落索引。pageNumbers 可独立分页。按 nextOffset 或 remainingIndices 继续读取，不把裁剪结果当完整格式。',
         parameters: Type.Object({
+          profile: Type.Optional(Type.Union(formatProfiles.map(value => Type.Literal(value)))),
           detail: Type.Optional(Type.Union([Type.Literal('structure'), Type.Literal('formatting')])),
           view: Type.Optional(Type.Union(['summary','paragraphs','tables','tableRows','tableCells','cells','floatingObjects','sections','pageNumbers','captions','figures','captionTables','notes'].map(v => Type.Literal(v)))),
           tableIndex: Type.Optional(Type.Integer({ minimum: 0 })),
@@ -97,7 +82,8 @@ export function createDocumentToolFactory({
           indices: Type.Optional(Type.Array(Type.Integer({ minimum: 0 }), { minItems: 1, maxItems: 80 })),
         }, { additionalProperties: false }), execute: async (_call, args) => {
           const meta = await store.metadata(id), bytes = await store.bytes(id,meta.revision)
-          return textResult({ revision: meta.revision, name: meta.name, ...projectInspection(await readInspection(bytes), {...inspectionRequest(args),request:taskChecklists.get(id)?.authorizationText}) })
+          return textResult({ revision: meta.revision, name: meta.name, ...projectInspection(await readInspection(bytes), inspectionRequest(args)),
+            ...(args.profile && {profile:await readFormatProfile(args.profile)}) })
         } },
       { name: 'analyze_formatting', label: '分析格式', description: '比较指定正文、标题或全文的格式一致性。',
         parameters: Type.Object({ scope: Type.Union([Type.Literal('body'), Type.Literal('headings'), Type.Literal('all')]),
@@ -190,6 +176,9 @@ export function createDocumentToolFactory({
         } },
     ]
     const formatting=documentTools.find(tool=>tool.name==='apply_formatting')
+    formatting.parameters.properties.requirements = Type.Optional(Type.Array(Type.Object({
+      id:Type.String({minLength:1,maxLength:80}), label:Type.String({minLength:1,maxLength:160}),
+    },{additionalProperties:false}), {minItems:1,maxItems:30,description:'在同一次提交登记独立要求，每个新 ID 对应一个 batches[].itemId。'}))
     formatting.parameters.properties.batches=Type.Optional(Type.Array(Type.Object({end:Type.Integer({minimum:1}),label:Type.String({minLength:1,maxLength:160}),itemId:Type.Optional(Type.String({minLength:1,maxLength:80}))},{additionalProperties:false}),{minItems:1,maxItems:30,description:'按 operations 累计结束位置分批，最后一个 end 等于操作总数。普通待办在相应批次传已登记的 itemId，宿主按当前稿回读结案；不要重复写已通过的批次。'}))
     const baseOp=formatting.parameters.properties.operations.items.properties
     const splitBoundary={paragraphIndex:Type.Integer({minimum:1}),expectedText:Type.String({minLength:1,maxLength:500}),columns:baseOp.columns}
@@ -243,17 +232,31 @@ export function createDocumentToolFactory({
     },{additionalProperties:false,description:'具名浮动图片的上下型环绕；只改环绕，保留锚点、定位和尺寸。'}))
     documentTools.push({
       name: 'verify_formatting', label: '回读指定格式',
-      description:'按当前任务的清单 ID 回读工作稿，不写文档。普通待办需要提交时的批次关联；未关联只报告缺证据。省略 IDs 查询当前清单。summaryOnly=true 只返回逐项结论，遇到未通过且缺少细节时再按 ID 查明细。',
+      description:'检查当前工作稿是否满足任务清单。覆盖普通排版、样板和整篇排版。省略 IDs 检查整份清单，summaryOnly=true 返回逐项结论。',
       parameters:Type.Object({revision:Type.Integer({minimum:1}),ids:Type.Optional(Type.Array(Type.String({minLength:1,maxLength:80}),{minItems:1,maxItems:60})),summaryOnly:Type.Optional(Type.Boolean())},{additionalProperties:false}),
       async execute(_call,{revision,ids,summaryOnly}){
         const active=taskChecklists.get(id)
         if(!active || (await store.metadata(id)).revision!==revision)throw problem('当前稿版本已变化，请重新读取。',409)
+        await active.full?.recheck()
         const ordinary=await active.verifyRequirements(revision)
         const structural=await active.readAudit(revision)
         if(ids?.some(id=>!active.checklist.items.some(item=>item.id===id))) throw problem('要求 ID 不在当前任务清单中，请先读取清单。',422)
         const batches=await active.readFormatChecklist(revision)
         const proofs=[...ordinary.map(p=>({...p,id:p.requirementId})),...structural,...batches]
         const reported=new Set(proofs.map(p=>p.id))
+        // 样板和整篇排版的候选稿验收会在写入流程内锁定当前版本。
+        const templateVerified = active.template?.verifiedRevision === revision
+        const fullVerified = active.full?.state.verification?.revision === revision
+        for (const item of active.checklist.items) {
+          if (reported.has(item.id) || item.revision !== revision) continue
+          const current = (templateVerified && item.id.startsWith('template-')) ||
+            (fullVerified && item.id.startsWith('full-format-')) || item.proof?.revision === revision
+          if (current) {
+            const passed = item.proof?.passed ?? ['addressed', 'notApplicable'].includes(item.state)
+            proofs.push({id:item.id, revision, passed, checks:item.proof?.checks, reason:item.reason})
+            reported.add(item.id)
+          }
+        }
         for(const item of active.checklist.items) if(!reported.has(item.id)) proofs.push({id:item.id,revision,passed:false,
           reason:item.host?(item.reason || '当前稿没有此项的可用属性证据。'):'此待办没有在提交时关联格式批次，不能用其他操作的回执结案。'})
         const selected=ids?proofs.filter(proof=>ids.includes(proof.id)):proofs
@@ -316,6 +319,7 @@ export function createDocumentToolFactory({
     }
     const applyOnce=formatting.execute
     formatting.execute=async(call,args,signal)=>{
+      if (args.requirements && !args.batches) throw problem('本次提交的清单项需要绑定格式批次。',422)
       if(!args.batches)return applyOnce(call,args,signal)
       let start=0
       const steps=args.batches.map(({end,label,itemId})=>{
@@ -324,7 +328,18 @@ export function createDocumentToolFactory({
       })
       if(start!==args.operations.length)throw problem('分批范围必须覆盖全部操作。',422)
       assertBatchValues(steps)
-      assertFormatBindings(steps,taskChecklists.get(id)?.checklist,taskPlans.get(id))
+      const task = taskChecklists.get(id)
+      let checklist = task?.checklist
+      if (args.requirements) {
+        if (!checklist || args.requirements.some(item => !steps.some(step => step.itemId === item.id)) ||
+          args.requirements.some(item => checklist.items.some(existing => existing.id === item.id))) {
+          throw problem('新增清单项必须使用未登记的 ID，并绑定同次提交的批次。',422)
+        }
+        checklist = structuredClone(checklist)
+        updateChecklist(checklist,args.requirements.map(item=>({...item,state:'pending'})),args.revision)
+      }
+      assertFormatBindings(steps,checklist,taskPlans.get(id))
+      if (args.requirements) task.checklist.items = checklist.items
       return executeBatches({revision:args.revision,steps},signal)
     }
     documentTools.push({name:'normalize_caption_layout',label:'规范已有题注布局',description:'用户要求已有图表题注规范排版时使用。只将结构与关联明确的浮动题注移入正文流，保留受阻对象；重读后按指定字体居中格式化独立题注候选。不新增题名、不改编号，不保证自动编号域。返回未处理对象，不能称全部题注完成。',

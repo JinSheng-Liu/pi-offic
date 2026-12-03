@@ -42,7 +42,11 @@ export function createWorkspaceDocumentIO(requests: ReturnType<typeof useWorkspa
     previewSyncFailed, canRefreshDirectory, getEditGeneration, updateMetadata, getEditorFrame } = state
 
 
-  async function syncPreview(id: string, targetRevision: number) {
+  let previewSequence = 0
+  const candidateShown = ref('')
+  type Candidate = { key: string; sequence: number }
+
+  async function syncPreview(id: string, targetRevision: number, candidate?: Candidate) {
     const editor = editorRef.value?.getEditor()
     if (!editor || !('surface' in editor) || !('mountGeneration' in editor))
       throw new Error('编辑器挂载实例尚未就绪')
@@ -51,27 +55,32 @@ export function createWorkspaceDocumentIO(requests: ReturnType<typeof useWorkspa
     const submission = await refresh.capture()
     let reading: ReturnType<typeof keepDraftReadingPosition> = null
     try {
-      const response = await fetchWorkspace(`/api/documents/${id}/file`)
-      const confirmed = Number(response.headers.get('x-document-revision'))
-      if (!response.ok || !Number.isSafeInteger(confirmed) || confirmed < targetRevision)
-        throw new Error('无法读取已提交的工作稿')
+      const path = candidate ? '/candidate-preview?key=' + encodeURIComponent(candidate.key) : '/file'
+      const response = await fetchWorkspace('/api/documents/' + id + path)
+      if (candidate && response.status === 404) return
+      const confirmed = Number(response.headers.get(candidate ? 'x-candidate-sequence' : 'x-document-revision'))
+      if (!response.ok || !Number.isSafeInteger(confirmed) || confirmed < (candidate?.sequence ?? targetRevision))
+        throw new Error('无法读取当前文档预览')
       const bytes = await response.arrayBuffer()
       if (!isCurrent() || dirty.value) throw new Error('文档状态已变化，已停止刷新')
-      if (confirmed < revision.value || confirmed <= previewRevision.value) return
-      revision.value = Math.max(revision.value, confirmed)
+      if (!candidate && (confirmed < revision.value ||
+        (confirmed <= previewRevision.value && candidateShown.value !== id))) return
+      if (!candidate) revision.value = Math.max(revision.value, confirmed)
       const frame = getEditorFrame?.()
       if (frame) reading = keepDraftReadingPosition(frame, editor as DocxEditorInstance)
       const result = await refresh.applyUpdate({
         submission,
-        sequence: confirmed,
+        sequence: ++previewSequence,
         bytes,
       })
       if (result.ok || result.recovered) await reading?.restore(isCurrent)
       if (!result.ok) throw new Error(`预览同步失败：${result.code}`)
       if (!isCurrent()) throw new Error('文档状态已变化，已停止刷新')
       styleCatalog.value = readStyleCatalog(bytes)
-      previewRevision.value = confirmed
+      candidateShown.value = candidate ? id : ''
+      if (!candidate) previewRevision.value = confirmed
       previewSyncFailed.value = false
+      return confirmed
     } catch (error) {
       previewSyncFailed.value = true
       throw error
@@ -135,7 +144,35 @@ export function createWorkspaceDocumentIO(requests: ReturnType<typeof useWorkspa
   let startedDirectoryPreview: DirectoryPreviewUpdate | undefined
   let disposed = false
 
-  function refreshDirectory(id: string, startupRevision: number, background: boolean) {
+  async function waitForDirectoryPages(editor: DocxEditorInstance, isCurrent: () => boolean, anchors?: readonly string[]) {
+    const deadline = performance.now() + 15000
+    while (isCurrent()) {
+      const pages = readNativeDirectoryLayout(editor,anchors)
+      if (pages !== undefined) return pages
+      if (performance.now() >= deadline) break
+      await new Promise(resolve => setTimeout(resolve,100))
+    }
+    return null
+  }
+
+  async function submitTaskDirectoryLayout(id: string, expected: number, key: string, anchors: readonly string[]) {
+    const editor = editorRef.value?.getEditor() as DocxEditorInstance | undefined
+    const isCurrent = () => !disposed && documentId.value === id && revision.value === expected &&
+      previewRevision.value === expected && candidateShown.value !== id && editorRef.value?.getEditor() === editor && !dirty.value
+    const pages = editor && isCurrent() ? await waitForDirectoryPages(editor,isCurrent,anchors) : null
+    const response = await fetchWorkspace(`/api/documents/${id}/task-directory-layout`, {
+      method:'PUT', headers:{'content-type':'application/json','x-document-revision':String(expected)},
+      body:JSON.stringify({key,pages:isCurrent() ? pages : null}),
+    })
+    if (response.ok && pages && isCurrent()) directoryChecked = `${id}:${expected}`
+    else if (!response.ok && response.status !== 409) throw new Error('无法提交目录页码。')
+  }
+
+  function markTaskDirectorySaved(id: string, revision: number) {
+    directoryChecked = `${id}:${revision}`
+  }
+
+  function refreshDirectory(id: string, startupRevision: number) {
     if (directorySave?.id === id && directorySave.revision === startupRevision) return directorySave.promise
     const key = `${id}:${startupRevision}`
     if (directoryChecked === key || !canRefreshDirectory.value || isBlankDraft.value || dirty.value || previewBehind.value) return
@@ -147,40 +184,31 @@ export function createWorkspaceDocumentIO(requests: ReturnType<typeof useWorkspa
       !dirty.value && canRefreshDirectory.value
     const run = async () => {
       // 复用当前预览的分页。后台任务不能等待无限长的文档布局。
-      const deadline = performance.now() + 15000
-      for (;;) {
+      const pages = await waitForDirectoryPages(editor,isCurrent)
+      if (!pages || !isCurrent()) return
+      const response = await fetchWorkspace(`/api/documents/${id}/toc-pages`, {
+        method:'PUT', headers:{'content-type':'application/json','x-document-revision':String(startupRevision)},
+        body:JSON.stringify({pages}), priority:'low',
+      })
+      if (response.status === 422) { directoryChecked = key; return }
+      if (!response.ok) {
         if (!isCurrent()) return
-        const pages = readNativeDirectoryLayout(editor!)
-        if (pages !== undefined) {
-          if (pages === null) { directoryChecked = key; return }
-          const response = await fetchWorkspace(`/api/documents/${id}/toc-pages`, {
-            method:'PUT', headers:{'content-type':'application/json','x-document-revision':String(startupRevision)},
-            body:JSON.stringify({pages}), ...(background && {priority:'low' as const}),
-          })
-          if (response.status === 422) { directoryChecked = key; return }
-          if (!response.ok) {
-            if (!isCurrent()) return
-            throw new Error('目录页码尚未保存，请同步后重试。')
-          }
-          const meta: DocumentMeta = await response.json()
-          if (disposed || documentId.value !== id || revision.value !== startupRevision) return
-          directoryChecked = `${id}:${meta.revision}`
-          if (meta.revision !== startupRevision) {
-            if (isCurrent()) {
-              directoryPreviewUpdate.value = {id, from: startupRevision, to: meta.revision}
-              revision.value = meta.revision
-            } else {
-              // 页码保存期间出现编辑时，只更新其基准修订，不替换编辑器内容。
-              revision.value = meta.revision
-              if (previewRevision.value === startupRevision) previewRevision.value = meta.revision
-            }
-          }
-          updateMetadata(meta)
-          return
-        }
-        if (performance.now() >= deadline) return
-        await new Promise(resolve => setTimeout(resolve,100))
+        throw new Error('目录页码尚未保存，请同步后重试。')
       }
+      const meta: DocumentMeta = await response.json()
+      if (disposed || documentId.value !== id || revision.value !== startupRevision) return
+      directoryChecked = `${id}:${meta.revision}`
+      if (meta.revision !== startupRevision) {
+        if (isCurrent()) {
+          directoryPreviewUpdate.value = {id, from: startupRevision, to: meta.revision}
+          revision.value = meta.revision
+        } else {
+          // 页码保存期间出现编辑时，只更新其基准修订，不替换编辑器内容。
+          revision.value = meta.revision
+          if (previewRevision.value === startupRevision) previewRevision.value = meta.revision
+        }
+      }
+      updateMetadata(meta)
     }
     const promise = Promise.resolve().then(run).finally(() => {
       if (directorySave?.promise === promise) directorySave = undefined
@@ -193,8 +221,9 @@ export function createWorkspaceDocumentIO(requests: ReturnType<typeof useWorkspa
     clearTimeout(directoryTimer)
     if (!documentId.value || !canRefreshDirectory.value || isBlankDraft.value) return
     directoryTimer = setTimeout(() => {
-      void refreshDirectory(documentId.value,previewRevision.value,true)?.catch(() => {
-        // 用户主动导出时会重试，并显示未保存原因。
+      const id = documentId.value
+      void refreshDirectory(id,previewRevision.value)?.catch(() => {
+        if (documentId.value === id) errorMessage.value = '目录页码尚未保存。'
       })
     }, 0)
   }, {flush:'post'})
@@ -219,7 +248,7 @@ export function createWorkspaceDocumentIO(requests: ReturnType<typeof useWorkspa
   })
 
   async function exportFile() {
-    if (!documentId.value || exportBlocked.value || exporting.value) return
+    if (!documentId.value || candidateShown.value === documentId.value || exportBlocked.value || exporting.value) return
     const id = documentId.value, name = fileName.value
     const local = isBlankDraft.value
     exporting.value = true
@@ -227,7 +256,8 @@ export function createWorkspaceDocumentIO(requests: ReturnType<typeof useWorkspa
     try {
       if (!local && dirty.value && !(await saveFile())) return
       if (documentId.value !== id) return
-      if (!local) await refreshDirectory(id,revision.value,false)
+      // 等待已开始的页码保存；下载本身只读取工作稿。
+      if (!local && directorySave?.id === id) await directorySave.promise.catch(() => {})
       if (documentId.value !== id) return
       const expected = revision.value
       let buffer: ArrayBuffer
@@ -260,5 +290,5 @@ export function createWorkspaceDocumentIO(requests: ReturnType<typeof useWorkspa
     }
   }
 
-  return { syncPreview, saveFile, exportFile, exporting }
+  return { syncPreview, candidateShown, submitTaskDirectoryLayout, markTaskDirectorySaved, saveFile, exportFile, exporting }
 }

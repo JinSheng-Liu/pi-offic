@@ -6,10 +6,11 @@ import { taskIntent } from './document/tasks/task-intent.mjs'
 
 export function validateChatRequest(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key =>
-    !['message','revision','selection','sampleTemplate','resumeTaskId','resumeTemplateTaskId','template','templateDecisions','templatePageDecision'].includes(key))) {
+    !['message','revision','selection','sampleTemplate','resumeTaskId','resumeTemplateTaskId','template','templateDecisions','templatePageDecision','directoryLayout'].includes(key))) {
     throw problem('任务请求包含不支持的参数，请刷新页面后重试')
   }
   if (typeof input.message !== 'string' || !input.message.trim() || input.message.length > 4000) throw problem('消息需为 1–4000 个字符')
+  if (input.directoryLayout !== undefined && typeof input.directoryLayout !== 'boolean') throw problem('目录布局参数无效')
   if (retiredSampleRequest(input.message) && (input.sampleTemplate || input.template || taskIntent(input.message).mode==='read')) {
     throw problem('后台分页核验与依赖它的自动修复已移除。请在编辑器中查看实际分页。',422)
   }

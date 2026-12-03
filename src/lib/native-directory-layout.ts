@@ -1,6 +1,6 @@
 import type { DocxEditorInstance } from '@docx-editor.dev/core/editor'
 import { formatPageNumber } from '@docx-editor.dev/core/layout'
-import { bodyStoryRoot, detectBodyTocs, paragraphTextOf, resolveTocRowHeadings, storyParagraphs } from '@docx-editor.dev/core/store'
+import { bodyStoryRoot, detectBodyTocs, listBookmarks, paragraphTextOf, resolveTocRowHeadings, storyParagraphs } from '@docx-editor.dev/core/store'
 
 type Node = ReturnType<typeof storyParagraphs>[number]
 type Layout = ReturnType<NonNullable<DocxEditorInstance['surface']>['layout']>
@@ -31,23 +31,36 @@ function visitParagraphs(fragments: readonly Fragment[], visit: (fragment: Extra
 export type DirectoryPages = [bookmark: string, page: string][]
 
 // undefined 表示分页还在进行，null 表示这个目录不能完整核对。
-export function readNativeDirectoryLayout(editor: DocxEditorInstance): DirectoryPages | null | undefined {
+export function readNativeDirectoryLayout(editor: DocxEditorInstance, anchors?: readonly string[]): DirectoryPages | null | undefined {
   const surface = editor.surface, snapshot = editor.snapshot()
   if (snapshot.parseError) return null
   if (!surface || snapshot.isLoading || snapshot.isOpening || editor.fontMeasurement().resolving || document.fonts.status !== 'loaded') return
   const part = surface.session.part(), root = bodyStoryRoot(part)
   if (!root) return null
-  const [toc, ...extra] = detectBodyTocs(part)
-  if (!toc || extra.length || !toc.resultParagraphIds.length || toc.resultParagraphIds.length > 1000) return null
   const layout = surface.layout(), paragraphs = storyParagraphs(root)
   let tail: string | undefined
   for (let index = paragraphs.length - 1; index >= 0; index--) {
     const paragraph = paragraphs[index]!
     if (paragraphTextOf(part, paragraph.id)?.trim()) { tail = paragraph.id; break }
   }
-  const excluded = new Set([toc.beginParagraphId, toc.endParagraphId, ...toc.resultParagraphIds])
-  const targets = resolveTocRowHeadings(part, toc, editor.getOutline(), excluded)
-  if (targets.length !== toc.resultParagraphIds.length || targets.some(id => !id || excluded.has(id))) return null
+  let rows: readonly [string | undefined, string | null | undefined][]
+  if (anchors) {
+    const bookmarks = new Map(listBookmarks(part).filter(bookmark => bookmark.copies === 1).map(bookmark => [bookmark.name,bookmark.start.paragraphId]))
+    rows = anchors.map(anchor => [anchor,bookmarks.get(anchor)])
+  } else {
+    const [toc, ...extra] = detectBodyTocs(part)
+    if (!toc || extra.length || !toc.resultParagraphIds.length || toc.resultParagraphIds.length > 1000) return null
+    const excluded = new Set([toc.beginParagraphId, toc.endParagraphId, ...toc.resultParagraphIds])
+    const targets = resolveTocRowHeadings(part, toc, editor.getOutline(), excluded)
+    if (targets.length !== toc.resultParagraphIds.length || targets.some(id => !id || excluded.has(id))) return null
+    const byId = new Map(paragraphs.map(p => [p.id, p]))
+    rows = toc.resultParagraphIds.map((id,i) => {
+      const paragraph = byId.get(id)
+      return [paragraph && rowBookmark(paragraph),targets[i]]
+    })
+  }
+  const targets = rows.map(row => row[1])
+  if (!targets.length || targets.length > 1000 || targets.some(target => !target)) return null
   const wanted = new Set(targets), numberByTitle = new Map<string, string>()
   let ready = false
   for (const [i, page] of layout.pages.entries()) {
@@ -59,13 +72,11 @@ export function readNativeDirectoryLayout(editor: DocxEditorInstance): Directory
     })
   }
   if (!ready) return
-  const byId = new Map(paragraphs.map(p => [p.id, p]))
-  const rows: DirectoryPages = []
-  for (const [i, id] of toc.resultParagraphIds.entries()) {
-    const paragraph = byId.get(id), target = targets[i]
-    const bookmark = paragraph && rowBookmark(paragraph), page = target && numberByTitle.get(target)
+  const pages: DirectoryPages = []
+  for (const [bookmark, target] of rows) {
+    const page = target && numberByTitle.get(target)
     if (!bookmark || !page) return null
-    rows.push([bookmark,page])
+    pages.push([bookmark,page])
   }
-  return new Set(rows.map(([key]) => key)).size === rows.length ? rows : null
+  return new Set(pages.map(([key]) => key)).size === pages.length ? pages : null
 }

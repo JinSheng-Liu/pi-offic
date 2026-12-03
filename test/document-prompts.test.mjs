@@ -1,3 +1,4 @@
+import { declaredDocumentOperations, documentModelDelta } from './helpers/document-model-tools.mjs'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -30,7 +31,7 @@ test('the live chat boundary separates host instructions and produces equivalent
       assert.match(messages[0].content,/你是文顺，专业的、精通多文档排版的助手。/u)
       assert.match(messages[0].content,/\[当前任务指引\]/u)
       if (!calls) {
-        first = tools.map(tool=>tool.function.name)
+        first = declaredDocumentOperations(tools).map(op=>op.name)
         const userText=typeof user.content==='string' ? user.content : user.content.map(part=>part.text).join('')
         assert.equal(userText,scenario.request)
         assert(!messages[0].content.includes(scenario.request))
@@ -42,7 +43,7 @@ test('the live chat boundary separates host instructions and produces equivalent
       const delta = action ? {role:'assistant',tool_calls:[{index:0,id:`call-${calls}`,type:'function',function:{name:action.name,arguments:JSON.stringify(action.args)}}]} : {role:'assistant',content:'已核对保存稿。'}
       res.writeHead(200,{'content-type':'text/event-stream'})
       for (const [value,finish] of [[delta,null],[{},action?'tool_calls':'stop']]) {
-        const chunk = {id:'prompt-test',object:'chat.completion.chunk',created:1,model:'test',choices:[{index:0,delta:value,finish_reason:finish}]}
+        const chunk = {id:'prompt-test',object:'chat.completion.chunk',created:1,model:'test',choices:[{index:0,delta:documentModelDelta(value),finish_reason:finish}]}
         res.write(`data: ${JSON.stringify(chunk)}\n\n`)
       }
       res.end('data: [DONE]\n\n')
@@ -93,7 +94,7 @@ test('the live chat boundary separates host instructions and produces equivalent
   }
   for (const output of pageOutputs) assert(sameDocumentParts(output,pageOutputs[0]))
   const wrongSection = await replay(initial,{request:'把第二节的页号从1开始编',actions:[{...pageAction,args:{revision:1,sections:[{...pageRule,index:0}]}}]})
-  assert.match(wrongSection.stream,/"state":"error","name":"set_section_page_numbers"/u)
+  assert.match(wrongSection.stream,/"state":"error","name":"apply_formatting"/u)
   assert(sameDocumentParts(wrongSection.saved,initial))
   const unrelatedWrite = await replay(initial,{request:'只把第二节的页号从1开始编',actions:[{name:'apply_formatting',args:{revision:1,operations:[{scope:'ensurePageNumbers'}]}}]})
   assert(!unrelatedWrite.first.includes('apply_formatting'))

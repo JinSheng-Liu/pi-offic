@@ -50,6 +50,7 @@ export function readStructure(bytes) {
   const paragraphs = sdkParagraphs.map((p, index) => ({ index, address: `body/${index}`, tableNestingLevel: p.tableNestingLevel,
     text: p.text.slice(0, 1000), textTruncated: p.text.length > 1000, style: p.styleId, styleName:p.styleName,
     role: paragraphRole(p), inlinePictureCount: p.inlinePictures.length, hasLayoutObject: p.hasLayoutObject, hasDisplayEquation: p.hasDisplayEquation,
+    ...(p.linkedDirectoryEntry && {linkedDirectoryEntry:true}),
     cell: p.parentTableCell ? { id: cellIds.get(p.parentTableCell.tc), rowIndex: p.parentTableCell.rowIndex, cellIndex: p.parentTableCell.cellIndex } : undefined,
     leadingWhitespace: { tabs: (p.text.match(/^\t+/)?.[0] || '').length, prefix: p.text.match(/^[\t \u3000]+/)?.[0] || '' },
     indentWarning: p.text.startsWith('\t') && (p.firstLineIndent !== 0 || p.firstLineIndentChars || p.leftIndent !== 0)

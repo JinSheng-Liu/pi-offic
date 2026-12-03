@@ -42,8 +42,9 @@ export function existingTocIdentity(bytes) {
     if (!row) throw problem('无法确定现有目录条目的段落边界', 422)
     rows.add(row)
   }
-  return {kind, count:entries.size, bound:kind === 'native' || [...entries.values()].every(entry => entry.bound), fingerprint:digest(Buffer.from(JSON.stringify({
-    anchors:[...entries.keys()], rows:[...rows].map(row => canonical(row,true)),
+  const anchors = [...entries.keys()]
+  return {kind, count:entries.size, anchors, bound:kind === 'native' || [...entries.values()].every(entry => entry.bound), fingerprint:digest(Buffer.from(JSON.stringify({
+    anchors, rows:[...rows].map(row => canonical(row,true)),
   })))}
 }
 
@@ -52,9 +53,9 @@ export function writeNativeTocPageCache(bytes, pages) {
   if (!Array.isArray(pages) || !pages.length || pages.length > 1000 || pages.some(entry =>
     !Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'string' || !validPageLabel(entry[1]))) throw fail()
   const values = new Map(pages)
-  const parts = unpack(bytes), doc = xml(parts[main]), toc = locateToc(doc)
-  if (!toc) throw fail()
-  const entries = nativeEntries(doc, toc)
+  const parts = unpack(bytes), doc = xml(parts[main])
+  const {kind, entries} = readCache(doc, bytes)
+  if (kind === 'linked' && [...entries.values()].some(entry => !entry.bound)) throw fail()
   if (values.size !== pages.length || entries.size !== values.size || [...entries.keys()].some(name => !values.has(name))) throw fail()
 
   const original = canonical(doc.documentElement)
@@ -79,11 +80,12 @@ export function writeNativeTocPageCache(bytes, pages) {
 
   // 还原回读副本中的页码，确认字段边界、书签和所有其他内容都未变动。
   const output = encodeXml(doc), reopened = xml(output)
-  const saved = nativeEntries(reopened, locateToc(reopened))
-  if (saved.size !== values.size) throw fail()
+  const outputBytes = zipSync({...parts,[main]:output})
+  const saved = readCache(reopened, outputBytes)
+  if (saved.kind !== kind || saved.entries.size !== values.size) throw fail()
   for (const [name, value] of values) {
-    const entry = saved.get(name)
-    if (entry?.cached !== value) throw fail()
+    const entry = saved.entries.get(name)
+    if (entry?.cached !== value || kind === 'linked' && !entry.bound) throw fail()
     const previous = edits.get(name)
     if (!previous) continue
     if (!previous.length) {
@@ -92,5 +94,5 @@ export function writeNativeTocPageCache(bytes, pages) {
     } else entry.resultNodes.forEach((node, index) => { node.textContent = previous[index] })
   }
   if (canonical(reopened.documentElement) !== original) throw fail()
-  return {bytes:zipSync({...parts,[main]:output}), affected:edits.size}
+  return {bytes:outputBytes, affected:edits.size}
 }

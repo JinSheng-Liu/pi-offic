@@ -7,8 +7,7 @@ const canonicalArgs = value => JSON.stringify(value, (_key, item) =>
     ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item)
 const fingerprint = value => createHash('sha256').update(value).digest('hex')
 const readTools = new Set(['inspect_document','analyze_formatting','audit_numbering','audit_reference_front_matter',
-  'validate_document','verify_formatting','read_task_request','read_task_report','load_document_skill'])
-const staticReads = new Set(['read_task_report','load_document_skill'])
+  'validate_document','verify_formatting','read_task_request','read_task_report'])
 const closed = new Set(['addressed','notApplicable','blocked','needsDecision'])
 
 export function createDocumentLoopGuard({ maxTurns = 160, maxStalled = 4 } = {}) {
@@ -43,7 +42,7 @@ export function createDocumentLoopGuard({ maxTurns = 160, maxStalled = 4 } = {})
           record(`format-read:${task.currentHash??revision}`)
           return
         }
-        const staticRead = staticReads.has(name) || name==='read_task_request' && args?.index!==undefined
+        const staticRead = name==='read_task_report' || name==='read_task_request' && args?.index!==undefined
         const identity=name==='inspect_document'?readIdentity(name,args,details):fingerprint(canonicalArgs(args??{}))
         if(identity)record(`${staticRead?'task':task.currentHash??revision}:${name}:${identity}`)
       }
@@ -51,17 +50,8 @@ export function createDocumentLoopGuard({ maxTurns = 160, maxStalled = 4 } = {})
       for (const result of toolResults) {
         const call = calls.get(result.toolCallId)
         if (!call || result.isError) continue
-        if (call.name==='codemode') {
-          for (const nested of result.details?.calls??[]) {
-            if (nested.status!=='ok' || !readTools.has(nested.name)) continue
-            let args
-            try { args=JSON.parse(nested.args) } catch { continue }
-            recordRead(nested.name,args)
-          }
-        } else if (readTools.has(call.name)) {
-          recordRead(call.name,call.arguments,result.details)
-
-        }
+        const request = call.arguments?.request
+        recordRead(request?.operation ?? call.name, request?.input ?? call.arguments, result.details)
       }
       stalled = progressed ? 0 : stalled + 1
       reason = stalled >= maxStalled ? 'agent-no-progress' : undefined

@@ -1,3 +1,4 @@
+import { declaredDocumentOperations, documentModelDelta } from './helpers/document-model-tools.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
@@ -246,22 +247,18 @@ test('full-format Pi task resumes without replaying committed changes', {timeout
     try {
       const chunks=[];for await(const chunk of req)chunks.push(chunk)
       const data=JSON.parse(Buffer.concat(chunks))
-      assert.ok(data.tools.some(x=>x.function.name==='apply_full_format'))
-      assert.ok(data.tools.some(x=>x.function.name==='load_document_skill'))
-      assert.ok(!data.tools.some(x=>x.function.name==='update_native_toc'||x.function.name==='apply_formatting'))
+      const declared=declaredDocumentOperations(data.tools)
+      assert.ok(declared.some(op=>op.name==='apply_full_format'))
+      assert.ok(!data.tools.some(x=>x.function.name==='load_document_skill'))
+      assert.ok(!declared.some(op=>op.name==='update_native_toc'||op.name==='apply_formatting'))
       res.writeHead(200,{'content-type':'text/event-stream'})
       const step=calls++
-      if(step<2){
-        if(step===1){
-          const skill=JSON.parse(data.messages.findLast(x=>x.role==='tool').content)
-          assert.equal(skill.name,'docx-academic')
-          assert.match(skill.content,/参考文献标题与下一章节边界/)
-        }
-        const name=step===0?'load_document_skill':'apply_full_format'
-        const args=step===0?{name:'docx-academic'}:{revision:1,rules,structure:{singleSectionFallback:['page']}}
+      if(step===0){
+        const name='apply_full_format'
+        const args={revision:1,rules,structure:{singleSectionFallback:['page']}}
         const call={index:0,id:`full-test-${step}`,type:'function',function:{name,arguments:JSON.stringify(args)}}
         for(const [delta,finish_reason] of [[{role:'assistant',tool_calls:[call]},null],[{},'tool_calls']])
-          res.write(`data: ${JSON.stringify({id:'full-test',object:'chat.completion.chunk',created:1,model:'test',choices:[{index:0,delta,finish_reason}]})}\n\n`)
+          res.write(`data: ${JSON.stringify({id:'full-test',object:'chat.completion.chunk',created:1,model:'test',choices:[{index:0,delta:documentModelDelta(delta),finish_reason}]})}\n\n`)
         return res.end('data: [DONE]\n\n')
       }
       const result=JSON.parse(data.messages.findLast(x=>x.role==='tool').content)
@@ -310,5 +307,5 @@ test('full-format Pi task resumes without replaying committed changes', {timeout
   assert.equal(result.committedRevisions.length,1)
   assert.equal((await read(path)).activeTask,null)
   assert.deepEqual(await (await fetch(base+path+'/file')).arrayBuffer(),bytes)
-  assert.equal(calls,3)
+  assert.equal(calls,2)
 })

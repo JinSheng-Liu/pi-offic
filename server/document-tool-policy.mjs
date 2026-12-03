@@ -1,5 +1,4 @@
 import {problem} from './document/package.mjs'
-import {inspectionRequest} from './document/tasks/task-reads.mjs'
 import {tocPageNumbersId} from './task-lifecycle.mjs'
 import {assertLocalOperations, assertOrdinaryOperations, locksOrdinaryScope, normalizeDocumentTerms, requestAllows, requestsMergedHeaderFill, requestsSectionPageNumbers, requestsTocRefresh, singleDocumentOperation} from './document/tasks/task-intent.mjs'
 import {assertParagraphScope} from './document/tasks/paragraph-scope.mjs'
@@ -11,14 +10,14 @@ import {hasNativeToc} from './document/directory/toc-layout.mjs'
 import {findTabularSources, tabularGroupOrdinal} from './document/tables/tabular-targets.mjs'
 
 export const documentReadTools = ['inspect_document','read_task_request','read_task_report']
-export const templateTools = ['inspect_document','analyze_formatting','apply_layout_template','read_task_report','read_task_request']
-export const fullFormatTools = ['inspect_document','read_task_request','read_task_report','load_document_skill','apply_full_format']
+export const templateTools = ['inspect_document','analyze_formatting','apply_layout_template','verify_formatting','read_task_report','read_task_request']
+export const fullFormatTools = ['inspect_document','read_task_request','read_task_report','apply_full_format','verify_formatting']
 export const localTools = ['inspect_document','read_task_request','read_task_report']
 
 export function ordinaryToolNames(text, reference) {
   const single = singleDocumentOperation(text)
-  if (single) return [...documentReadTools,'update_task_checklist',single]
-  const names = ['inspect_document','apply_formatting','verify_formatting','read_task_request','read_task_report','load_document_skill','update_task_checklist']
+  if (single) return [...documentReadTools,'update_task_checklist',single,'verify_formatting']
+  const names = ['inspect_document','apply_formatting','verify_formatting','read_task_request','read_task_report','update_task_checklist']
   const groups = [
     [/页眉|页脚|首页不同|奇偶页/u,'set_header_footer'], [/页码|续编/u,'set_section_page_numbers'],
     [/编号|列表|条款/u,'audit_numbering','apply_native_numbering'], [/目录|\bTOC\b|Table of Contents/iu,'update_native_toc','normalize_toc_layout'],
@@ -75,9 +74,9 @@ export function assertTaskPlanned(task, name, args) {
   if (task?.intent.mode !== 'ordinary' || !task.checklist.requiresPlan || task.readOnly || task.resumeReadOnly) return
   if (task.checklist.items.some(item => item.id !== tocPageNumbersId) ||
       ['set_section_page_numbers','update_native_toc'].includes(name) && task.checklist.items.some(item => item.host)) return
-  if (['update_task_checklist','read_task_request','read_task_report'].includes(name)) return
-  if (name === 'inspect_document' && inspectionRequest(args).view === 'summary') return
-  throw problem('请先根据用户原文登记本次排版清单，再读取明细、加载技能或执行修改。', 422)
+  if (documentReadTools.includes(name) || ['update_task_checklist','analyze_formatting','audit_numbering','audit_reference_front_matter','verify_formatting'].includes(name)) return
+  if (name === 'apply_formatting' && args.requirements?.length && args.batches?.length) return
+  throw problem('执行修改前需要本次排版清单。', 422)
 }
 
 export async function authorizeDocumentTool({store,id,task,readInspection}, name, args) {

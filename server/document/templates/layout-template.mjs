@@ -222,6 +222,7 @@ async function applyTemplateDraft({ store, id, revision, args, application, sign
       (application.removeTableCaptionPictures ||
         ['body','tableText','tableCaption','figureCaption'].some(key => application.template.rules[key] && !application.skip.includes(key))) &&
       data.paragraphs.some(p => p.hasLayoutObject && !p.tableNestingLevel)) {
+    phase('正在整理浮动题注和表格图片')
     const firstIndex = Math.max(application.protectedPrefix ?? 0, thesisLayout(data).chapter ?? 0)
     try {
       const result = await store.withStep('整理浮动题注和表格图片', () =>

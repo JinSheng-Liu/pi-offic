@@ -146,6 +146,10 @@ export function readOoxmlDocument(bytes, { resolveListMarkers = false } = {}) {
     collect(node)
     const text = runs.map(r => r.text).join('')
     const sdt = ancestor(node, 'sdt')
+    // 链接目录没有外层 TOC 域，使用目录条目特有的书签与字段识别行。
+    const linkedDirectoryEntry = Boolean(sdt && text.includes('\t') &&
+      Array.from(node.getElementsByTagNameNS(W,'instrText')).some(field =>
+        /^\s*(?:HYPERLINK\s+\\l\s+|PAGEREF\s+)"?_Toc[A-Za-z0-9_]+_WPSOffice_Level[1-4](?:"|\s|$)/iu.test(field.textContent)))
     const loose = []
     let generatedToc = fields.some(field => isToc(field.code))
     const scanFields = item => {
@@ -205,7 +209,7 @@ export function readOoxmlDocument(bytes, { resolveListMarkers = false } = {}) {
     return { nodeId: `body-${index}`, styleId, styleName: attr(child(definitions.get(styleId), 'name')) || styleId,
       defaultParagraphStyleSize: styleId === defaultStyle ? fontOf(style.r).size : undefined,
       inheritsParagraphStyleSize: runs.some(({value:{rPr}}) => rPr.sz === undefined && styleProperties(rPr.rStyle?.val).r.sz === undefined),
-      styleEmphasis: { bold: fontOf(baseR).bold, italic: fontOf(baseR).italic }, generatedToc,
+      styleEmphasis: { bold: fontOf(baseR).bold, italic: fontOf(baseR).italic }, generatedToc, linkedDirectoryEntry,
       text, runs, font: commonFont(runs, fontOf(markR)), p: { pPr: direct }, effectivePPr: effective, effectiveMarkFonts: markR.rFonts || {},
       ...format, format, tableNestingLevel, parentTableCell: cellCache.get(cell),
       hasDisplayEquation,

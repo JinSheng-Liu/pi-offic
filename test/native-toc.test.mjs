@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {prepareNativeToc,writeNativeToc,validateNativeToc} from '../server/document/directory/native-toc.mjs'
 import {existingTocIdentity,writeNativeTocPageCache} from '../server/document/directory/toc-cache.mjs'
+import {refreshLinkedTocPages} from '../server/document/directory/linked-toc-pages.mjs'
 import {bindCaptionListPages} from '../server/document/objects/caption-list-pages.mjs'
 import {applyThreeLineTableOOXML,validateThreeLineTable} from '../server/document/tables/native-table-borders.mjs'
 import {documentFixture,richParagraph,table} from './helpers/docx-fixture.mjs'
@@ -392,4 +393,18 @@ test('writes only verified native directory cache values, with no change on repe
   assert.deepEqual((await inspect(next.bytes)).paragraphs.map(p=>p.text),['第一章\t12','第一章','保留正文'])
   assert.equal(writeNativeTocPageCache(next.bytes,[[name,'12']]).bytes,next.bytes)
   for (const [name, value] of Object.entries(unpack(next.bytes))) if (name !== main) assert.deepEqual(value,parts[name])
+})
+
+test('writes linked directory caches only after each target has a bound page field', async () => {
+  const {linked,heading} = linkedDirectoryFixture()
+  const source = documentFixture(linked+heading)
+  const anchor = '_Toc12_WPSOffice_Level1'
+  assert.throws(() => writeNativeTocPageCache(source,[[anchor,'8']]), {status:422})
+  const {bytes} = await refreshLinkedTocPages(source)
+  const stored = writeNativeTocPageCache(bytes,[[anchor,'8']])
+  assert.equal(stored.affected,1)
+  assert.equal(existingTocIdentity(stored.bytes).bound,true)
+  assert.equal(existingTocIdentity(stored.bytes).kind,'linked')
+  assert.deepEqual((await inspect(stored.bytes)).paragraphs.map(p=>p.text), ['目录','第一章 绪论\t8','第一章 绪论'])
+  assert.equal(writeNativeTocPageCache(stored.bytes,[[anchor,'8']]).bytes,stored.bytes)
 })

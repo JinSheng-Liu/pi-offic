@@ -122,7 +122,7 @@ export function createHttpRoutes({
           }
           throw problem('模板请求方法不支持', 405)
         }
-        if (req.method === 'GET' && pathname === `${api}/health`) return json(res, 200, { ok: true, capabilities: ['east-asian-fonts', 'text-range-format', 'pagination-flags', 'mixed-text-ranges', 'explicit-line-spacing', 'latin-font-slot', 'document-commit-events', 'single-working-document', 'skill-catalog-v1', 'structural-body-exclusions', 'locked-sample-execution', 'template-target-readback', 'native-toc-page-cache'], modelConfigured: (await publicModelSettings()).configured, testMode: process.env.DOCX_TEST_MODE === '1' })
+        if (req.method === 'GET' && pathname === `${api}/health`) return json(res, 200, { ok: true, capabilities: ['east-asian-fonts', 'text-range-format', 'pagination-flags', 'mixed-text-ranges', 'explicit-line-spacing', 'latin-font-slot', 'document-commit-events', 'single-working-document', 'structural-body-exclusions', 'locked-sample-execution', 'template-target-readback', 'native-toc-page-cache'], modelConfigured: (await publicModelSettings()).configured, testMode: process.env.DOCX_TEST_MODE === '1' })
         if (req.method === 'GET' && pathname === `${api}/settings/model`) return json(res, 200, await publicModelSettings())
         if (req.method === 'PUT' && pathname === `${api}/settings/model`) {
           if (accountClient) throw problem('内置模型由管理员配置', 403)
@@ -154,7 +154,7 @@ export function createHttpRoutes({
           const meta = await store.create(url.searchParams.get('name') || undefined, bytes)
           return json(res, 201, privateMetadata(meta))
         }
-        const match = pathname.match(/^\/api\/documents\/([a-f0-9-]{36})(?:\/(file|outline|validate|format|style-impact|style-update|chat|pause|task|toc-pages))?$/)
+        const match = pathname.match(/^\/api\/documents\/([a-f0-9-]{36})(?:\/(file|outline|validate|format|style-impact|style-update|chat|pause|task|toc-pages|task-directory-layout|candidate-preview))?$/)
         if (!match) throw problem('API 路径不存在', 404)
         const [, id, action] = match
         if (['PUT', 'POST'].includes(req.method) && ['file', 'format', 'style-impact', 'style-update','toc-pages'].includes(action) && activeTasks.has(id)) throw problem('请等待该文档的校排任务暂停或结束', 409)
@@ -189,6 +189,12 @@ export function createHttpRoutes({
             }
           }
           return json(res,200,{result:publicTaskResult(task),active})
+        }
+        if (req.method === 'GET' && action === 'candidate-preview') {
+          const { bytes, sequence } = store.readCandidatePreview(id, url.searchParams.get('key'))
+          res.writeHead(200, { 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'cache-control': 'no-store', 'x-candidate-sequence': String(sequence) })
+          return res.end(bytes)
         }
         if (req.method === 'GET' && action === 'file') {
           const requested = url.searchParams.has('revision') ? Number(url.searchParams.get('revision')) : undefined
@@ -285,6 +291,13 @@ export function createHttpRoutes({
             }
           }
           return json(res, 200, { messages, templateResult })
+        }
+        if (req.method === 'PUT' && action === 'task-directory-layout') {
+          const {key, pages} = await readJson(req) ?? {}
+          const pending = taskChecklists.get(id)?.directoryLayout
+          if (!pending) throw problem('当前任务没有待收取的目录页码。', 409)
+          pending.accept(key, currentRevision(req), pages)
+          return json(res, 202, {accepted:true})
         }
         if (req.method === 'PUT' && action === 'toc-pages') {
           const {pages} = await readJson(req) ?? {}

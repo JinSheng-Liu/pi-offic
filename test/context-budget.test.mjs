@@ -67,16 +67,14 @@ test('historical verification and continuation fragments stay under the model tr
  assert.deepEqual(messages,saved)
 })
 
-test('repeated identical skills are projected once without dropping changed guidance or errors',async()=>{
- const skill=(toolCallId,content,isError=false)=>({role:'toolResult',toolName:'load_document_skill',toolCallId,isError,
-   content:[{type:'text',text:JSON.stringify({name:'docx-objects',content})}]})
- const messages=[skill('older','边框旧规则'),skill('duplicate','边框新规则'),skill('latest','边框新规则'),skill('error','边框新规则',true)]
- const saved=structuredClone(messages), result=await budgetDocumentContext(messages)
- assert.equal(JSON.parse(result[0].content[0].text).content,'边框旧规则')
- assert.equal(JSON.parse(result[1].content[0].text).identicalReadAvailableAt,'latest')
- assert.equal(JSON.parse(result[2].content[0].text).content,'边框新规则')
- assert.deepEqual(result[3],messages[3])
- assert.deepEqual(messages,saved)
+test('retired skill instructions stay in history and are removed from new model context', async () => {
+ const original={role:'toolResult',toolName:'load_document_skill',toolCallId:'old-skill',isError:false,
+   content:[{type:'text',text:'旧版操作规则'}],details:{content:'旧版操作规则'}}
+ const [projected]=await budgetDocumentContext([original])
+ assert.equal(projected.toolCallId,original.toolCallId)
+ assert.match(projected.content[0].text,/技能已归档/u)
+ assert.equal(projected.details,undefined)
+ assert.equal(original.content[0].text,'旧版操作规则')
 })
 
 test('a repeated inspection restores evidence removed from model context without recomputing',async()=>{

@@ -1,4 +1,5 @@
 // Offline browser regression: real Studio/Worker/SDK, synthetic DOCX and local model.
+import { documentModelDelta } from '../test/helpers/document-model-tools.mjs'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -40,7 +41,7 @@ const model = createServer(async (req, res) => {
     } }],
   }
   const frame = (delta, finish_reason) => `data: ${JSON.stringify({
-    id: 'local', object: 'chat.completion.chunk', created: 1, model: 'test', choices: [{ index: 0, delta, finish_reason }],
+    id: 'local', object: 'chat.completion.chunk', created: 1, model: 'test', choices: [{ index: 0, delta:documentModelDelta(delta), finish_reason }],
   })}\n\n`
   res.writeHead(200, { 'content-type': 'text/event-stream' })
   res.end(frame(delta, null) + frame({}, wrote ? 'stop' : 'tool_calls') + 'data: [DONE]\n\n')

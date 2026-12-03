@@ -2,6 +2,7 @@ import { layoutTemplateSchema, validateTemplate } from '../../layout-templates.m
 import { documentCoverage } from '../front-matter/coverage.mjs'
 import { problem } from '../package.mjs'
 import { fontSizeLiteral, parseFontSizeLiteral } from './template-spec-parser.mjs'
+import { isDirectoryPageCommand } from '../../task-checklist.mjs'
 
 export const directoryRuleGap = '目录 · 缺少可验证的原生目录规则'
 
@@ -61,6 +62,7 @@ export function sampleTemplateApplication(input, message) {
     throw problem('样板目录依据无效，请重新提取样板', 422)
   }
   let preserveCover = false, preservePageLayout = false, preservePictureLayout = false, preserveToc = false
+  let updateDirectoryPages = false
   const removeTableCaptionPictures = wantsTableCaptionPictureRemoval(message)
   const captionListPages=wantsCaptionListPages(message)
   const seen = new Map()
@@ -70,6 +72,7 @@ export function sampleTemplateApplication(input, message) {
     if (keepPictureLayout.test(clause)) { preservePictureLayout = true; continue }
     if (removeTableCaptionPicturesRequest.test(clause)) continue
     if (captionListRequest.test(clause)) continue
+    if (isDirectoryPageCommand(clause)) { updateDirectoryPages = true; continue }
     if (/^(?:保留(?:原有|原)?目录(?:原样)?|(?:不改|不要更新)目录|目录(?:保持原样|保持不变|不变))$/u.test(clause)) { preserveToc = true; continue }
     if (cover.test(clause)) { preserveCover = true; continue }
     if (preservePage.test(clause)) { preservePageLayout = true; continue }
@@ -85,6 +88,7 @@ export function sampleTemplateApplication(input, message) {
     rule.font = { ...rule.font,size }
   }
   validateTemplate(template)
+  if (preserveToc && updateDirectoryPages) throw problem('保留目录和重算目录页码的要求冲突。',422)
   const resolvedSizes=new Set(Object.entries(roleIds).filter(([,id])=>seen.has(id)).map(([label])=>`${label} · 字号`))
   unresolvedRequirements=unresolvedRequirements.filter(label=>!resolvedSizes.has(label))
   if (!Object.keys(template.rules).length) throw problem('样板没有可应用的规则，请换一份样板',422)

@@ -1,6 +1,6 @@
 export const isClosedTaskItem = item => ['addressed', 'notApplicable'].includes(item.state)
 export const tocPageNumbersId = 'toc-page-numbers'
-export const tocPageNumbersReason = '当前版本不重算目录实际页码。'
+export const tocPageNumbersReason = '当前稿的目录页码尚未通过核验。'
 
 export function currentTaskGuidance(task) {
   if (task.checklist?.stopReason !== 'awaiting-download') return task.guidance
@@ -10,7 +10,7 @@ export function currentTaskGuidance(task) {
 export function currentChecklistItem(item) {
   if (item.id === 'template-cover-pagination') return null
   if (item.id !== tocPageNumbersId || isClosedTaskItem(item)) return item
-  return {...item, state:'blocked', reason:tocPageNumbersReason}
+  return {...item, state:'blocked', reason:item.reason || tocPageNumbersReason}
 }
 
 export function taskLifecycleState(result) {
@@ -33,6 +33,7 @@ const stableOperations = new Set(['all','body','headings','indices','namedStyle'
   'ensurePageNumbers','footerPageNumber','headerFooter','sectionPageNumbers','notes'])
 
 export function preservesTaskIndices(receipt) {
+  if (receipt?.kind === 'toc-page-cache') return true
   return receipt?.kind === 'format' && receipt.operations?.length > 0
     && receipt.operations.every(op => stableOperations.has(op.scope))
 }

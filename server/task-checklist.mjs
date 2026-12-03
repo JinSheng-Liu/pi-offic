@@ -2,6 +2,7 @@ import { currentChecklistItem, tocPageNumbersId, tocPageNumbersReason } from './
 
 // A task ledger records coverage, not independent proof of visual correctness.
 const tocPageNumbersLabel = '重算并核对目录页码'
+export const isDirectoryPageCommand = request => /^(?:请\s*)?(?:(?:只|仅)\s*)?(?:重算|重新计算|核对|更新)(?:并核对)?\s*(?:现有|当前)?目录(?:的)?页码[。！!]?$/u.test(request.trim())
 
 function requestsTocPageNumbers(request) {
   const clauses=request.split(/[。；;\n！？!?]/u)

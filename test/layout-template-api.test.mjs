@@ -1,3 +1,4 @@
+import { declaredDocumentOperations, documentModelDelta } from './helpers/document-model-tools.mjs'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -22,7 +23,7 @@ function sseResponse(response, tool, args, content = '已读取规则回执。')
     tool_calls: [{ index: 0, id: `call-${tool}`, type: 'function', function: { name: tool, arguments: JSON.stringify(args) } }],
   } : { role: 'assistant', content }
   for (const [value, finish] of [[delta, null], [{}, tool ? 'tool_calls' : 'stop']]) {
-    response.write(`data: ${JSON.stringify({ id: 'template-test', object: 'chat.completion.chunk', created: 1, model: 'test', choices: [{ index: 0, delta: value, finish_reason: finish }] })}\n\n`)
+    response.write(`data: ${JSON.stringify({ id: 'template-test', object: 'chat.completion.chunk', created: 1, model: 'test', choices: [{ index: 0, delta: documentModelDelta(value), finish_reason: finish }] })}\n\n`)
   }
   response.end('data: [DONE]\n\n')
 }
@@ -137,13 +138,13 @@ test('template chat restores the original rule snapshot after cancellation, dele
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
       const { messages, tools } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-      const names = tools.map(tool => tool.function.name)
+      const names = declaredDocumentOperations(tools).map(op => op.name)
       if (mode === 'normal') {
         assert.ok(names.includes('apply_formatting'))
         assert.ok(!names.includes('apply_layout_template'))
         return sseResponse(res)
       }
-      assert.deepEqual(names.sort(), ['analyze_formatting', 'apply_layout_template', 'inspect_document', 'read_task_report', 'read_task_request'])
+      assert.deepEqual(names.sort(), ['analyze_formatting', 'apply_layout_template', 'inspect_document', 'read_task_report', 'read_task_request', 'verify_formatting'])
       const step = calls++
       if (step === 0) return sseResponse(res, 'inspect_document', { view: 'paragraphs' })
       if (step === 1) {
@@ -243,8 +244,8 @@ test('template chat restores the original rule snapshot after cancellation, dele
   assert.equal(calls, 0)
   assert.match(sampleEvents, /正在定位文档和样板规则/u)
   assert.match(sampleEvents, /"state":"running","summary":"正在回读格式"/u)
-  assert.match(sampleEvents, /"state":"running","name":"apply_layout_template"/u)
-  assert.match(sampleEvents, /"state":"complete","name":"apply_layout_template".*已核对/u)
+  assert.match(sampleEvents, /"state":"running","name":"apply_formatting"/u)
+  assert.match(sampleEvents, /"state":"complete","name":"apply_formatting".*已核对/u)
   if(modelError)throw modelError
   assert.equal(partial.state,'partial')
   assert.equal(partial.templateApplication.rulesVerified,false)

@@ -105,12 +105,12 @@ export async function executeFormatPlan(store,id,revision,steps,signal,onProgres
 }
 
 // 一份格式清单可有多个核对项，但只发布最终工作稿。
-export async function commitFormatPlan(store, id, revision, steps, signal, onProgress) {
+export async function commitFormatPlan(store, id, revision, steps, signal, onProgress, options) {
   let operations
   const saved = await store.stageDocument(id, revision, '应用格式清单', signal, candidate =>
     executeFormatPlan(candidate, id, revision, steps, signal, (_report, auditSteps) => {
       operations = auditSteps
-    }))
+    }, options))
   const report = saved.result
   report.currentRevision = saved.revision
   for (const step of report.steps) if (step.revision > revision) step.revision = saved.revision

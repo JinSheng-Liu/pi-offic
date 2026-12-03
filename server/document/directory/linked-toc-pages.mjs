@@ -117,7 +117,9 @@ function readLinkedToc(doc, bytes, signal) {
 
 export function linkedTocCache(doc, bytes) {
   const { rows } = readLinkedToc(doc, bytes)
-  return new Map(rows.map(({ name, number, cached, link }) => [name, { cached, bound:Boolean(link) && cached === '', resultNodes:[token(number, 't')] }]))
+  return new Map(rows.map(({ name, number, cached, link, fieldRuns }) => [name, {
+    cached, bound:Boolean(link) && fieldRuns.length === 4, resultNodes:[token(number, 't')],
+  }]))
 }
 
 export function linkedTocTemplateEvidence(doc, bytes) {

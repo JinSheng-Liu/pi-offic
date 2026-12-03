@@ -68,6 +68,8 @@ export function localOperation(scope, request) {
     if(size) {const n=Number(size[1]);if(n<1||n>200||!put(font,'size',Math.round(n*2)/2))return null;continue}
     const named=/^(?:字号\s*[:=]?\s*(?:为|改为|设为)?\s*)?(小二|小三|小四|小五|二号|三号|四号|五号)$/u.exec(s)
     if(named) {if(!put(font,'size',{小二:18,小三:15,小四:12,小五:9,二号:22,三号:16,四号:14,五号:10.5}[named[1]]))return null;continue}
+    const color=/^(?:(?:文字|字体)?(?:颜色|字色)\s*[:=]?\s*(?:为|改为|改成|设为|设置为)?\s*)?(#[\da-f]{6}|黑色|红色|蓝色|白色)$/iu.exec(s)?.[1]
+    if(color) {if(!put(font,'color',({黑色:'#000000',红色:'#FF0000',蓝色:'#0000FF',白色:'#FFFFFF'})[color]??color.toUpperCase()))return null;continue}
     const knownFont=/^(?:(?:中文|西文|英文)?字体\s*[:=]?\s*(?:为|改为|设为)?\s*)?(宋体|仿宋|楷体|黑体|微软雅黑|Times New Roman|Arial|Calibri)$/iu.exec(s)
     if(knownFont) {if(!put(font,/^(?:西文|英文)/u.test(s)?'latinName':'name',knownFont[1]))return null;continue}
     if (s==='加粗'||s==='斜体') {font[s==='加粗'?'bold':'italic']=true;continue}

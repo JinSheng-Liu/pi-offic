@@ -8,14 +8,15 @@ flowchart TD
     Chat[浏览器对话助手] -->|校排指令| API
     API --> Pi[Pi AgentSession]
     Pi <-->|指令、文档摘要、工具调用| Model[配置的模型服务]
-    Pi -->|文档写入工具| Flow[DocumentWorkflow]
+    Pi -->|读取、修改、检查| Flow[DocumentWorkflow]
     Flow <-->|读取候选、修改和校验| Worker[OOXML Worker]
     Flow -->|通过校验后提交| Store[DocumentStore]
+    Store -->|候选稿更新| API
     API -->|手动保存、导出、任务撤销| Store
     Store <--> Disk[单一工作稿、元数据与短期提交日志]
     Store -->|提交事件| API
     API -->|SSE 进度及版本通知| Chat
-    API -->|已提交的 DOCX| Editor
+    API -->|候选稿预览或正式 DOCX| Editor
 ```
 
 ## 模块边界
@@ -24,7 +25,7 @@ flowchart TD
 | --- | --- | --- |
 | 浏览器工作台 | [`src/App.vue`](../src/App.vue)、[`useStudioWorkspace.ts`](../src/composables/useStudioWorkspace.ts) | 分页编辑、手动保存、聊天、同步及导出 |
 | API 与会话 | [`server/api.mjs`](../server/api.mjs)、[`pi-session.mjs`](../server/pi-session.mjs) | HTTP、流式事件、文档工具注册；复用 Pi 的会话持久化、压缩与取消 |
-| Agent 工具边界 | [`document-tool-policy.mjs`](../server/document-tool-policy.mjs)、[`document-tool-execution.mjs`](../server/document-tool-execution.mjs) | 工具开放与调用授权、读取复用、失败记忆、证据与报告投影 |
+| Agent 工具边界 | [`document-toolset.mjs`](../server/document-toolset.mjs)、[`document-tool-policy.mjs`](../server/document-tool-policy.mjs)、[`document-tool-execution.mjs`](../server/document-tool-execution.mjs) | 三个模型入口、操作授权、读取复用、失败记忆、证据与报告投影 |
 | 任务协调 | [`task-coordinator.mjs`](../server/task-coordinator.mjs)、[`task-checklist.mjs`](../server/task-checklist.mjs) | 管理当前稿核验证据、任务续跑与终态恢复；不接管 Pi 会话循环 |
 | 文档执行 | [`workflow.mjs`](../server/document/workflow.mjs)、[`batch-compute.mjs`](../server/document/batch-compute.mjs) | 校验版本、执行修改批次、比较受保护内容并回读验证 |
 | 本地存储 | [`store.mjs`](../server/store.mjs)、[`working-file.mjs`](../server/document/working-file.mjs) | 单一当前稿、内部修订、提交凭证与短期任务基线 |
@@ -33,10 +34,10 @@ OOXML 部件统一通过 [`encodeXml`](../server/document/word-parts.mjs) 序列
 
 ## 内部职责边界
 
-- [`api.mjs`](../server/api.mjs) 组装 HTTP 服务和任务运行，[`document-sessions.mjs`](../server/document-sessions.mjs) 创建、恢复和缓存 Pi 会话。[`http-routes.mjs`](../server/http-routes.mjs) 分发 HTTP 请求，[`chat-request.mjs`](../server/chat-request.mjs) 校验聊天请求并解析续做范围和模板来源。[`document-tools.mjs`](../server/document-tools.mjs) 注册模型可以调用的文档工具。
+- [`api.mjs`](../server/api.mjs) 组装 HTTP 服务和任务运行，[`document-sessions.mjs`](../server/document-sessions.mjs) 创建、恢复和缓存 Pi 会话。[`http-routes.mjs`](../server/http-routes.mjs) 分发 HTTP 请求，[`chat-request.mjs`](../server/chat-request.mjs) 校验聊天请求并解析续做范围和模板来源。[`document-tools.mjs`](../server/document-tools.mjs) 实现文档操作，由三个模型工具按任务权限分派。
 - [`useStudioWorkspace.ts`](../src/composables/useStudioWorkspace.ts) 管理工作台和聊天生命周期。[`workspace-document-io.ts`](../src/composables/workspace-document-io.ts) 处理保存、导出和已提交稿同步。[`workspace-reply-stream.ts`](../src/composables/workspace-reply-stream.ts) 处理单次回复的文本分段和计时。
 - [样板提取入口](../server/document/templates/template-extract.mjs) 统一收集样本和待确认项。字号、字体与段落样式由[文本规则](../server/document/templates/extract-text-rules.mjs)提取，页面、目录、编号与表格由[结构规则](../server/document/templates/extract-structure-rules.mjs)提取。[template-verification.mjs](../server/document/templates/template-verification.mjs) 负责写入后的规则回读。
-- 导出与预览共用保存稿文件接口。前端绑定当前文档 ID 和修订号，服务端返回对应 DOCX 字节。
+- 排版过程中，候选稿分批更新编辑器预览。提交或取消时，编辑器同步对应的正式修订。正式稿下载绑定文档 ID 和修订号，服务端返回对应 DOCX 字节。
 - 目录和格式写入从 [structure-read.mjs](../server/document/structure-read.mjs) 获取结构数据。供 Agent 和模板使用的 [structure.mjs](../server/document/structure.mjs) 还提供样板范围和版式诊断。
 - [`format.mjs`](../server/document/format.mjs) 分发文档格式操作。[`text-range-format.mjs`](../server/document/styles/text-range-format.mjs) 定位并调整指定字符，回读目标属性并核对非目标内容。
 - rules.mjs 按操作域校验，plan-audit.mjs 按目标域核验；保留原分支顺序、拒绝条件与证据生成。

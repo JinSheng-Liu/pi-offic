@@ -5,12 +5,13 @@ import { validateChatRequest, resolveChatTask, resolveChatTemplate } from './cha
 import { createHttpRoutes } from './http-routes.mjs'
 import { createAccountClient } from './accounts/client.mjs'
 import { createDocumentToolFactory } from './document-tools.mjs'
+import { documentToolGroup } from './document-toolset.mjs'
 import { taskPrompt } from './document-prompts.mjs'
 import { finishBoundTables } from './tabular-task.mjs'
 import { scopedTableWidthRequest } from './document/tasks/scoped-table-width.mjs'
-import { executeFormatPlan } from './document/tasks/format-plan.mjs'
+import { commitFormatPlan } from './document/tasks/format-plan.mjs'
 import { structuralTargets, tableAppearanceTargets, sectionSplitTargets, pictureLayoutTargets, pictureResizeTargets, noteFormatTargets, auditStructures } from './document/tasks/structural-audit.mjs'
-import { createChecklist, resumeChecklist, runToTaskBoundary, refreshChecklistEvidence } from './task-checklist.mjs'
+import { createChecklist, resumeChecklist, runToTaskBoundary, refreshChecklistEvidence, isDirectoryPageCommand } from './task-checklist.mjs'
 import { randomUUID } from 'node:crypto'
 import { auditPlanInspection } from './document/tasks/plan-audit.mjs'
 import { readFormatChecklist, verifiedFormatProgress } from './document/tasks/format-checklist.mjs'
@@ -26,8 +27,8 @@ import { DocumentStore } from './store.mjs'
 import { problem } from './engine.mjs'
 import { createTaskResultPages } from './document/tasks/agent-result-pages.mjs'
 import { LayoutTemplateStore } from './layout-templates.mjs'
-import { applyTaskTemplate, retiredTemplateItems, templateChecklist } from './document/templates/layout-template.mjs'
-import { currentChecklistItem, currentTaskGuidance } from './task-lifecycle.mjs'
+import { retiredTemplateItems, templateChecklist } from './document/templates/layout-template.mjs'
+import { currentChecklistItem, currentTaskGuidance, tocPageNumbersId } from './task-lifecycle.mjs'
 import { createFullFormatTask, requireFullFormat } from './full-format-task.mjs'
 import { digest } from './document/package.mjs'
 import { resolveParagraphScope } from './document/tasks/paragraph-scope.mjs'
@@ -35,6 +36,7 @@ import { taskIntent, localOperation, localRequirement, verifyLocalRequirement, r
 import { documentReadTools, templateTools, fullFormatTools, localTools, ordinaryToolNames } from './document-tool-policy.mjs'
 import { requestsSectionPageNumbers, singleDocumentOperation } from './document/tasks/task-intent.mjs'
 import { existingTocIdentity } from './document/directory/toc-cache.mjs'
+import { requestDirectoryLayout } from './document/directory/task-directory-layout.mjs'
 import { acquireWorkspaceLock } from './workspace-lock.mjs'
 import { removeExpiredSamples } from './sample-retention.mjs'
 
@@ -308,7 +310,7 @@ function createWorkspace(root) {
       }
       const evidence = (resumed?.checklist?.items || []).flatMap(item => item.evidence?.revision === input.revision ? [item.evidence] : [])
       const revalidator = createEvidenceRevalidator({store,id,readInspection:session.readInspection})
-      const metrics={modelRequests:0,modelHeadersMs:0,modelStreamMs:0,toolCalls:0,scriptCalls:0,repeatedReads:0,effectiveReads:0,repeatedFailures:0,substantiveCommits:0,firstCommitMs:null}
+      const metrics={modelRequests:0,modelHeadersMs:0,modelStreamMs:0,toolCalls:0,repeatedReads:0,effectiveReads:0,repeatedFailures:0,substantiveCommits:0,firstCommitMs:null}
       const began=performance.now()
       let full
       const loop = createDocumentLoopGuard()
@@ -346,7 +348,7 @@ function createWorkspace(root) {
         },
         templatePhase:message=>{
           if (!res.destroyed && activeTemplateToolId) sendEvent(res,'tool',{
-            id:activeTemplateToolId, name:'apply_layout_template', label:'应用模板规则', state:'running', summary:message,
+            id:activeTemplateToolId, name:documentToolGroup('apply_layout_template'), label:'应用模板规则', state:'running', summary:message,
           })
         },
         template,
@@ -358,11 +360,58 @@ function createWorkspace(root) {
         failedCalls:new Map(),
         reads:createTaskReads(),currentHash:document.current.hash,pageRules,footerOperation,
         pages:createTaskResultPages(),requests:[...requestHistory,promptRequest],readOnly,loop,commits,startRevision:task.startRevision,currentRevision:input.revision}
+      async function finishDirectoryLayout() {
+        const item = checklist.items.find(entry => entry.id === tocPageNumbersId)
+        if (!item || !input.directoryLayout || readOnly || resumeReadOnly || template?.preserveToc) return
+        const {revision, bytes} = await store.readSnapshot(id)
+        const markBlocked = reason => Object.assign(item,{state:'blocked',revision,reason})
+        if (intent.restrictions.some(clause => /目录/u.test(clause))) {
+          markBlocked('本次同时要求保留目录和重算页码，目录保持原样。')
+          return
+        }
+        let before
+        try { before = existingTocIdentity(bytes) }
+        catch (error) {
+          if (error.status !== 422) throw error
+          markBlocked('当前稿缺少可定位的目录页码字段。')
+          return
+        }
+        if (!before.bound) {
+          markBlocked('当前目录需要先绑定原生页码字段。')
+          return
+        }
+        const pending = requestDirectoryLayout({revision, signal:abort.signal,
+          announce: payload => sendEvent(res, 'directory_layout', {id,...payload,anchors:before.anchors})})
+        taskContext.directoryLayout = pending
+        try {
+          const pages = await pending.read()
+          abort.signal.throwIfAborted()
+          if (!pages) { markBlocked('编辑器未返回完整的目录页码。'); return }
+          const saved = await store.saveTocPages(id,revision,pages,{task,signal:abort.signal})
+          const current = saved.revision
+          if (current !== revision && before.fingerprint === tocRefreshFingerprint) await taskContext.recordTocRefresh(current)
+          if (template?.verifiedRevision === revision) {
+            template.verifiedRevision = current
+            templateChecklist(template,checklist,current)
+          }
+          Object.assign(item,{state:'addressed',revision:current,reason:`已按编辑器分页回读 ${pages.length} 项目录页码。`,
+            proof:{requirementId:item.id,revision:current,hash:saved.current.hash,passed:true,checked:pages.length}})
+        } catch (error) {
+          if (error.status !== 422) throw error
+          markBlocked(error.message)
+        } finally {
+          delete taskContext.directoryLayout
+        }
+      }
       const tableOrdinal = resumeReadOnly ? undefined : continuing ? resumedTableWidth
         : !selection && intent.mode==='ordinary' ? scopedTableWidthRequest(authorizationText) : undefined
       const scopedTables = tableOrdinal===undefined ? undefined : (await session.readInspection(await startBytes())).tables
       const tableWidthItem = 'scoped-table-width'
       const directTemplate = Boolean(template?.template.sample && (template.scope || template.fixedScope))
+      // 只有页码需求时，程序可以直接用当前目录，不需要模型规划。
+      const directDirectory = !continuing && !template && !readOnly && input.directoryLayout === true &&
+        isDirectoryPageCommand(input.message) &&
+        checklist.items.some(item => item.id === tocPageNumbersId)
       const directTable = tableOrdinal!==undefined && (resumedTableWidth!==undefined || scopedTables.every(table=>table.topLevel))
       if (directTable && !checklist.items.some(item=>item.id===tableWidthItem)) {
         checklist.items.push({id:tableWidthItem,label:`第 ${tableOrdinal} 张表格适配版心`,state:'pending'})
@@ -374,9 +423,8 @@ function createWorkspace(root) {
       const names=readOnly||resumeReadOnly||localConflict ? [...documentReadTools,...(requirements.length||resumed?.plans?.length?['verify_formatting']:[])] : template ? templateTools : full ? fullFormatTools : intent.mode==='local' ? localTools : ordinaryToolNames(authorizationText,reference)
       taskContext.allowedTools=new Set(names)
       taskContext.guidance=taskPrompt({mode:intent.mode,sample:template?.template.sample,allowAbstractSplit,
-        readOnly:readOnly||resumeReadOnly||localConflict,single:singleOperation,
-        skills:taskContext.allowedTools.has('load_document_skill') ? session.getSkills() : []})
-      session.runtime.setActiveToolsByName([...taskContext.allowedTools])
+        readOnly:readOnly||resumeReadOnly||localConflict,single:singleOperation})
+      session.runtime.setActiveToolsByName(session.toolset.names())
       taskPlans.set(id, resumed?.plans ? structuredClone(resumed.plans) : [])
       planListeners.set(id,progress=>{if(!res.destroyed)sendEvent(res,'plan',progress)})
       finish=async(state,error)=>{
@@ -395,12 +443,25 @@ function createWorkspace(root) {
           if(!res.destroyed)sendEvent(res, 'document', commit)
         }
       })
-      const toolLabels = { apply_layout_template: '应用模板规则', apply_native_numbering: '设置原生自动编号', set_section_page_numbers: '设置分节页码', update_native_toc: '生成或更新原生目录', audit_numbering: '检查编号', load_document_skill: '加载排版技能', inspect_document: '读取文档', apply_formatting: '修改文档格式' }
+      const toolLabels = { apply_layout_template: '应用模板规则', apply_native_numbering: '设置原生自动编号', set_section_page_numbers: '设置分节页码', update_native_toc: '生成或更新原生目录', audit_numbering: '检查编号', inspect_document: '读取文档', apply_formatting: '修改文档格式' }
       Object.assign(toolLabels,{verify_formatting:'回读指定格式',update_task_checklist:'补充待办或问题',read_task_report:'读取核验报告',read_task_request:'读取任务要求'})
+      const calledOperations = new Map()
       const publicText = createPublicReplyText()
       const sendText = delta => { if (delta) sendEvent(res, 'text', { delta }) }
       // 只发布推理事件的生命周期。模型对用户公开的文字走独立的 text 事件。
       const onEvent = async event => {
+        const entryName = event.toolName && documentToolGroup(event.toolName)
+        if (event.type === 'tool_execution_start' && event.args?.request) {
+          const {operation, input} = event.args.request
+          if (typeof operation === 'string' && taskContext.allowedTools.has(operation)) {
+            calledOperations.set(event.toolCallId, operation)
+            event = {...event, toolName: operation, args: input}
+          }
+        } else if (event.type === 'tool_execution_end') {
+          const operation = calledOperations.get(event.toolCallId)
+          calledOperations.delete(event.toolCallId)
+          if (operation) event = {...event, toolName:operation}
+        }
         if(event.type==='tool_execution_start') {
           metrics.toolCalls++
           if (event.toolName === 'apply_layout_template') activeTemplateToolId = event.toolCallId
@@ -408,7 +469,6 @@ function createWorkspace(root) {
         if (event.type === 'message_end' && event.message.role === 'assistant' && event.message.stopReason === 'toolUse') {
           sendEvent(res, 'reply_checkpoint', {})
         }
-        if(event.type==='tool_execution_end'&&event.toolName==='codemode')metrics.scriptCalls+=event.result?.details?.calls?.length??0
         if(event.type==='compaction_start')sendEvent(res,'status',{state:'compacting',message:'正在使用 Pi 压缩会话上下文，已保存的文档不受影响'})
         if(event.type==='compaction_end')sendEvent(res,'status',{state:'running',message:'上下文整理结束，继续处理'})
         if (event.type === 'message_update') {
@@ -435,10 +495,7 @@ function createWorkspace(root) {
             else if (args.query) label = '按关键词定位段落'
           }
           if (event.toolName === 'read_task_request' && event.args?.index === undefined) label = '核对任务清单'
-          const skill = event.toolName === 'load_document_skill' && typeof event.args?.name === 'string'
-            && /^[a-z][a-z0-9-]{0,63}$/u.test(event.args.name) ? event.args.name : undefined
-          sendEvent(res, 'tool', { id: event.toolCallId, state: 'running', name: event.toolName, label, skill,
-            section: skill && event.args?.section === 'cases' ? '案例' : undefined,
+          sendEvent(res, 'tool', { id: event.toolCallId, state: 'running', name: entryName, label,
             input: toolInputPreview(event.args) })
         }
         if(event.type==='tool_execution_end'&&event.isError&&event.toolName!=='update_task_checklist'){
@@ -470,7 +527,7 @@ function createWorkspace(root) {
             } else if (event.isError) summary = '应用模板失败'
           }
           sendEvent(res, 'tool', { id: event.toolCallId, state: event.isError ? 'error' : 'complete',
-            name: event.toolName, label: toolLabels[event.toolName] || event.toolName, summary, output: toolOutputPreview(event) })
+            name: entryName, label: toolLabels[event.toolName] || event.toolName, summary, output: toolOutputPreview(event) })
         }
       }
       unsubscribe = session.runtime.subscribe(onEvent)
@@ -487,21 +544,34 @@ function createWorkspace(root) {
         session.runtime.refreshContext()
         if (!res.destroyed) sendEvent(res,'text',{delta:reply})
       }
-      await store.withTask(task,async()=>{
+      await store.withTask({...task, publishPreview: preview => {
+        if (!res.destroyed) sendEvent(res, 'candidate_preview', preview)
+      }},async()=>{
+        if (directDirectory) {
+          session.sessionManager.appendMessage({role:'user',content:promptRequest,timestamp:Date.now()})
+          await finishDirectoryLayout()
+          const item = checklist.items.find(entry => entry.id === tocPageNumbersId)
+          const passed = item?.proof?.passed === true
+          checklist.stopReason = passed ? 'scope-addressed' : 'blocked'
+          saveDirectReply(item.reason)
+          return
+        }
         if (directTemplate) {
           session.sessionManager.appendMessage({role:'user',content:promptRequest,timestamp:Date.now()})
           const toolCallId = randomUUID(), toolName = 'apply_layout_template', args = {revision:input.revision}
           await onEvent({type:'tool_execution_start',toolCallId,toolName,args})
           let applied
           try {
-            applied = await applyTaskTemplate({store,id,args,signal:abort.signal,task:taskContext,
-              progress:report => planListeners.get(id)?.(report)})
+            const result = await session.toolset.execute('apply_formatting', toolCallId, {operation:toolName, input:args}, abort.signal)
+            applied = result.details
+            if (applied?.detailsOmitted) applied = {revision: (await store.metadata(id)).revision}
           } catch (error) {
             await onEvent({type:'tool_execution_end',toolCallId,toolName,isError:true,
               result:{content:[{type:'text',text:error.message}]}})
             throw error
           }
           await onEvent({type:'tool_execution_end',toolCallId,toolName,result:{details:applied}})
+          await finishDirectoryLayout()
           const pending = checklist.items.some(item => !['addressed','notApplicable'].includes(item.state))
           checklist.stopReason = pending ? 'blocked' : 'scope-addressed'
           saveDirectReply(pending ? (applied.revision > input.revision ? '已保存可确认的修改。请查看未完成项。' : '请查看未完成项。')
@@ -523,7 +593,7 @@ function createWorkspace(root) {
             const steps=[{label:item.label,itemId:item.id,operations:[operation]}]
             const textRange = directLocal && operation.scope === 'text'
             const plans=taskPlans.get(id)
-            const plan=await executeFormatPlan(store,id,input.revision,steps,abort.signal,async (progress,operations)=>{
+            const plan=await commitFormatPlan(store,id,input.revision,steps,abort.signal,async (progress,operations)=>{
               plans[0]={...structuredClone(progress),operations}
               planListeners.get(id)?.({planIndex:0,...progress})
               await persistChecklist()
@@ -574,6 +644,7 @@ function createWorkspace(root) {
           const last=session.agent.state.messages.at(-1)
           if(!lockedResume && last?.role==='assistant'&&['error','aborted'].includes(last.stopReason))throw problem(last.errorMessage||'模型处理未完成',502)
           const tableFailures = await finishBoundTables({store,id,task:taskContext,readInspection:session.readInspection,signal:abort.signal})
+          await finishDirectoryLayout()
           await full?.recheck()
           const revision = (await store.metadata(id)).revision
           if(local&&!localConflict)await verifyLocal(revision)
@@ -595,7 +666,7 @@ function createWorkspace(root) {
         return
       }
       const last = session.agent.state.messages.at(-1)
-      if (!directTemplate && !directTable && !directLocal && !lockedResume && last?.role === 'assistant' && ['error', 'aborted'].includes(last.stopReason)) throw problem(last.errorMessage === 'Connection error.' ? '模型服务连接中断，本次对话未完成。请稍后重试；已提交的文档版本会保留。' : last.errorMessage || '模型处理未完成', 502)
+      if (!directDirectory && !directTemplate && !directTable && !directLocal && !lockedResume && last?.role === 'assistant' && ['error', 'aborted'].includes(last.stopReason)) throw problem(last.errorMessage === 'Connection error.' ? '模型服务连接中断，本次对话未完成。请稍后重试；已提交的文档版本会保留。' : last.errorMessage || '模型处理未完成', 502)
       abort.signal.throwIfAborted()
       session.cancel = null // The task has reached its finalization boundary.
       const outcome=await finish('complete')

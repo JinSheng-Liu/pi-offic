@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
-import { projectInspection, recommendSkills } from '../server/document/tasks/skill-routing.mjs'
+import { projectInspection } from '../server/document/tasks/project-inspection.mjs'
+import { formatProfiles, readFormatProfile } from '../server/document/tasks/format-profiles.mjs'
 import { deduplicateDocumentReads } from '../server/document/tasks/read-context.mjs'
 import { inspectLayoutRisks } from '../server/document/objects/layout-risks.mjs'
 import { xml } from '../server/document/package.mjs'
@@ -63,13 +64,6 @@ test('targeted formatting reads omit repeated document-wide context', () => {
   assert.equal(result.recommendations, undefined)
   assert.deepEqual(result.items, data.paragraphs)
 })
-test('type suggestions expose evidence and ambiguity, not a forced template', () => {
-  assert.equal(recommendSkills(document(['普通文章'])).uncertain, true)
-  const academic = recommendSkills(document(['本科毕业论文']))
-  assert.equal(academic.candidates[0].name, 'docx-academic')
-  assert.equal(academic.uncertain, false)
-  assert.equal(recommendSkills(document(['毕业论文', '附件：合同，甲方'])).uncertain, true)
-})
 test('pagination visits every paragraph once and rejects invalid targets', () => {
   const data = document(Array.from({length: 103}, (_, i) => `段落${i}`))
   let offset = 0
@@ -84,7 +78,7 @@ test('pagination visits every paragraph once and rejects invalid targets', () =>
   const summary = projectInspection(data, {view:'summary'})
   assert.equal(summary.pagination.complete, false)
   assert.equal(summary.items.length, 0)
-  assert.equal(summary.recommendations.candidates.length, 0)
+  assert.equal(summary.recommendations, undefined)
   assert.deepEqual(projectInspection(data, {indices:[99,2]}).items.map(p => p.index), [99,2])
   assert.throws(() => projectInspection(data, {indices:[103]}))
   assert.throws(() => projectInspection(data, {view:'tables',indices:[0]}))
@@ -147,28 +141,19 @@ test('an oversized individual item is marked incomplete without stalling the nex
   assert.equal(page.pagination.nextOffset,1)
   assert.deepEqual(projectInspection(data, {detail:'formatting',offset:page.pagination.nextOffset}).items, [data.paragraphs[1]])
 })
-test('skills use supported mode contracts and registered UTF-8 guidance', async () => {
+test('the single UTF-8 formatting skill owns all document type templates', async () => {
   const dirs = await readdir(new URL('../docs/skills/', import.meta.url), {withFileTypes:true})
-  const skills = dirs.filter(d => d.isDirectory())
-  const names = new Set(skills.map(d => d.name))
-  assert.equal(skills.length, 10)
-  for (const dir of skills) {
-    const content = await readFile(new URL(`../docs/skills/${dir.name}/SKILL.md`, import.meta.url), 'utf8')
-    assert.ok(content.replace(/\r\n/g, "\n").includes(`name: ${dir.name}\n`))
-    assert.match(content, /[\u4e00-\u9fff]/u)
-    assert.ok(!content.includes('\uFFFD'))
-    const cases = await readFile(new URL(`../docs/skills/${dir.name}/references/cases.md`, import.meta.url), 'utf8')
-    assert.match(cases, /^# .+/mu, `${dir.name}: missing case title`)
-    assert.match(cases, /[\u4e00-\u9fff]/u, `${dir.name}: missing Chinese case content`)
-    assert.ok(!cases.includes('\uFFFD'), `${dir.name}: invalid UTF-8 case content`)
-    const lines = content.trimEnd().split(/\r?\n/)
-    assert.doesNotMatch(content,/execute_format_plan|apply_three_line_table|validate_document/u)
-    if(['docx-academic','docx-toc-sections','docx-formatting','docx-validation'].includes(dir.name)) assert.match(content,/普通|全文|局部/u)
-    for (const heading of ['适用范围', '输入与前置检查', '识别与决策', '执行流程', '验收要求', '案例与失败边界']) {
-      assert.ok(lines.includes(`## ${heading}`), `${dir.name}: missing ${heading}`)
-    }
-    for (const [reference] of content.matchAll(/docx-[a-z-]+/g)) {
-      assert.ok(names.has(reference), `${dir.name}: unknown skill ${reference}`)
-    }
+  assert.deepEqual(dirs.filter(dir => dir.isDirectory()).map(dir => dir.name), ['docx-formatting'])
+  const content = await readFile(new URL('../docs/skills/docx-formatting/SKILL.md', import.meta.url), 'utf8')
+  assert.match(content, /^name: docx-formatting\r?$/m)
+  assert.match(content, /用户原文/u)
+  const templates = await readdir(new URL('../docs/skills/docx-formatting/templates/', import.meta.url))
+  assert.deepEqual(templates.sort(), formatProfiles.map(profile => profile + '.json').sort())
+  for (const profile of formatProfiles) {
+    const template = await readFormatProfile(profile)
+    assert.equal(template.documentType, profile)
+    assert.ok(template.regions.length && template.preserve.length)
+    assert.ok(!JSON.stringify(template).includes('\uFFFD'))
   }
+  await assert.rejects(readFormatProfile('../SKILL'), {status:422})
 })

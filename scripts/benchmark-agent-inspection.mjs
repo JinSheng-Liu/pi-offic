@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks'
 import { inspect } from '../server/engine.mjs'
-import { projectInspection } from '../server/document/tasks/skill-routing.mjs'
+import { projectInspection } from '../server/document/tasks/project-inspection.mjs'
 import { auditStructures } from '../server/document/tasks/structural-audit.mjs'
 import { documentFixture, paragraph, table } from '../test/helpers/docx-fixture.mjs'
 

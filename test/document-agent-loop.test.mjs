@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { declaredDocumentOperations, documentModelDelta } from './helpers/document-model-tools.mjs'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
@@ -32,7 +33,7 @@ const reply = (res,{name,args,id}={}) => {
   res.writeHead(200,{'content-type':'text/event-stream'})
   const delta = name ? {role:'assistant',tool_calls:[{index:0,id,type:'function',function:{name,arguments:JSON.stringify(args)}}]} : {role:'assistant',content:'已检查保存稿。'}
   for(const [item,finish_reason] of [[delta,null],[{},name?'tool_calls':'stop']]) {
-    res.write(`data: ${JSON.stringify({id:'loop-test',object:'chat.completion.chunk',created:1,model:'test',choices:[{index:0,delta:item,finish_reason}]})}\n\n`)
+    res.write(`data: ${JSON.stringify({id:'loop-test',object:'chat.completion.chunk',created:1,model:'test',choices:[{index:0,delta:documentModelDelta(item),finish_reason}]})}\n\n`)
   }
   res.end('data: [DONE]\n\n')
 }
@@ -138,7 +139,7 @@ test('Pi stops repeated reads and restores a mixed task after a compaction that 
   }
 })
 
-test('loop guard allows new nested reads, stops repeats and bounds productive turns',()=>{
+test('loop guard allows new scoped reads, stops repeats and bounds productive turns',()=>{
   const task={currentRevision:1,checklist:{items:[]}}
   let id=0
   const turn=(name,args,details,isError=false)=>{
@@ -146,7 +147,7 @@ test('loop guard allows new nested reads, stops repeats and bounds productive tu
     return {message:{stopReason:'toolUse',content:[{type:'toolCall',id:callId,name,arguments:args}]},
       toolResults:[{toolCallId:callId,details,isError}]}
   }
-  const nested=offset=>turn('codemode',{code:`read(${offset})`},{calls:[{name:'inspect_document',args:JSON.stringify({view:'tables',offset}),status:'ok'}]})
+  const nested=offset=>turn('inspect_document',{request:{operation:'inspect_document',input:{view:'tables',offset}}})
   const guard=createDocumentLoopGuard({maxTurns:10,maxStalled:2})
   assert.equal(guard.finish(nested(0),task),undefined)
   assert.equal(guard.finish(nested(0),task),undefined)
@@ -177,7 +178,7 @@ test('Pi section split requires an explicit boundary, detects omission and can b
       const chunks=[];for await(const chunk of req)chunks.push(chunk)
       const {tools}=JSON.parse(Buffer.concat(chunks))
       const full=scenario.startsWith('full'), name=full?'apply_full_format':'apply_formatting'
-      const schema=tools.find(tool=>tool.function.name===name).function.parameters.properties
+      const schema=declaredDocumentOperations(tools).find(op=>op.name===name).parameters.properties
       assert.ok(full?schema.structure.properties.splitSection:schema.operations.items.anyOf.some(item=>item.properties?.scope?.const==='splitSection'))
       if(scenario==='resume') {
         const attempt=step++
@@ -285,7 +286,7 @@ test('Pi checks authorization, picture layout and proportional resize independen
       const name='apply_formatting'
       const resize=variant.startsWith('resize-'), top=variant.startsWith('top-')
       const objectLayout=resize?'resizeToWidth':top&&variant!=='top-wrong-mode'?'topBottom':'rightSquare'
-      const operation=tools.find(tool=>tool.function.name===name).function.parameters.properties.operations.items.anyOf
+      const operation=declaredDocumentOperations(tools).find(op=>op.name===name).parameters.properties.operations.items.anyOf
         .find(item=>item.properties?.objectLayout?.const===objectLayout)
       assert.ok(operation.required.includes('expectedName'))
       if(resize)assert.ok(operation.required.includes('widthEmu'))
@@ -357,7 +358,7 @@ test('Pi audits requested note attributes without touching references or the oth
     try {
       const chunks=[];for await(const chunk of req)chunks.push(chunk)
       const {tools,messages}=JSON.parse(Buffer.concat(chunks))
-      const operation=tools.find(tool=>tool.function.name==='apply_formatting').function.parameters.properties.operations.items.anyOf
+      const operation=declaredDocumentOperations(tools).find(op=>op.name==='apply_formatting').parameters.properties.operations.items.anyOf
         .find(item=>item.properties?.scope?.const==='notes')
       assert.ok(operation?.required.includes('kind'))
       assert.equal(operation.properties.noteId?.type,'string')
@@ -461,6 +462,7 @@ test('explicit paragraph authorization confines direct writes and rejects unreso
   const cases=[
     [line,direct(op(1)),true], [line,plan,true], [line,local,true],
     ['只把第一段改成18磅并居中。',local,true],
+    ['只把第一段的文字颜色改为红色，其余保持不变。',local,true],
     ['只把第一段改成18磅并整理其他段落。',local,false],
     [identifiedTitle,local,true], [identifiedTitle,direct(op(1)),true],
     [identifiedTitle.replace('“First”','“Second”'),local,false],
@@ -488,7 +490,8 @@ test('explicit paragraph authorization confines direct writes and rejects unreso
     const paragraphs=nodes(main(saved),'p')
     if(!commits)assert.deepEqual(saved,Buffer.from(source),message)
     else {
-      assert.equal(nodes(paragraphs[0],'sz')[0].getAttributeNS(W,'val'),'36')
+      if (message.includes('红色')) assert.equal(nodes(paragraphs[0],'color')[0].getAttributeNS(W,'val'),'FF0000')
+      else assert.equal(nodes(paragraphs[0],'sz')[0].getAttributeNS(W,'val'),'36')
       if (message.includes('并居中')) assert.equal(nodes(paragraphs[0],'jc')[0].getAttributeNS(W,'val'),'center')
       assert.equal(canonical(paragraphs[1]),canonical(nodes(main(source),'p')[1]))
     }

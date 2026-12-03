@@ -1,3 +1,4 @@
+import { documentModelDelta } from '../test/helpers/document-model-tools.mjs'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -25,7 +26,7 @@ try {
     const delta=used ? {role:'assistant',content:'已核对样板规则。'} : {role:'assistant',tool_calls:[{
       index:0,id:'apply-sample',type:'function',function:{name:'apply_layout_template',arguments:JSON.stringify({revision:1})},
     }]}
-    const frame=(delta,finish_reason)=>`data: ${JSON.stringify({id:'local-sample',object:'chat.completion.chunk',created:1,model:'test',choices:[{index:0,delta,finish_reason}]})}\n\n`
+    const frame=(delta,finish_reason)=>`data: ${JSON.stringify({id:'local-sample',object:'chat.completion.chunk',created:1,model:'test',choices:[{index:0,delta:documentModelDelta(delta),finish_reason}]})}\n\n`
     res.writeHead(200,{'content-type':'text/event-stream'})
     res.end(frame(delta,null)+frame({},used?'stop':'tool_calls')+'data: [DONE]\n\n')
   }).listen(0,'127.0.0.1')

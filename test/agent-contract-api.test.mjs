@@ -1,3 +1,4 @@
+import { declaredDocumentOperations, documentModelDelta } from './helpers/document-model-tools.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -61,13 +62,13 @@ test('Pi local formatting fixes only the locked value and does not repeatedly co
     try {
       const chunks=[]; for await (const chunk of req) chunks.push(chunk)
       const payload=JSON.parse(Buffer.concat(chunks)), turn=turns++
-      if (!turn) first=payload.tools
+      if (!turn) first=declaredDocumentOperations(payload.tools)
       const last=payload.messages.findLast(message=>message.role==='tool')
       let previous
       try { previous=JSON.parse(last?.content) } catch { /* invalid/unauthorized tool call */ }
       const revision=previous?.revision ?? (scenario==='compliant'?1:turn?2:1)
       const operations=[{scope:'indices',indices:[1],paragraph:{alignment:scenario==='oscillate'&&turn%2?'Right':'Centered'}}]
-      const local=payload.tools.some(tool=>tool.function.name==='apply_local_format')
+      const local=declaredDocumentOperations(payload.tools).some(op=>op.name==='apply_local_format')
       let name=local?'apply_local_format':'apply_formatting'
       let args=local?{revision,...(scenario==='oscillate'&&turn%2?{paragraph:{alignment:'Right'}}:{})}:{revision,operations}
       let tool=turn<6
@@ -130,6 +131,13 @@ test('Pi local formatting fixes only the locked value and does not repeatedly co
           assert.ok(previous?.proofSummary?.every(proof=>!proof.passed&&/没有在提交时关联/u.test(proof.reason)))
         }
       }
+      if(scenario==='single-json-plan') {
+        tool=turn===0
+        name='apply_formatting'
+        args={revision:1,requirements:[{id:'heading-work',label:'统一标题格式'},{id:'abstract-work',label:'整理摘要格式'}],
+          operations:[{scope:'indices',indices:[0],font:{size:16}},{scope:'indices',indices:[1],paragraph:{alignment:'Centered'}}],
+          batches:[{itemId:'heading-work',end:1,label:'标题批次'},{itemId:'abstract-work',end:2,label:'摘要批次'}]}
+      }
       if(scenario==='ledger-resume') {
         tool=[0,1,3,4].includes(turn)
         const ids=['heading-work','abstract-work']
@@ -146,7 +154,7 @@ test('Pi local formatting fixes only the locked value and does not repeatedly co
       }
       const delta=tool?{role:'assistant',tool_calls:[{index:0,id:`${scenario}-${turn}`,type:'function',function:{name,arguments:JSON.stringify(args)}}]}:{role:'assistant',content:scenario==='ordinary-ledger'&&turn===0?'首轮还没修改。':'结束本机测试。'}
       res.writeHead(200,{'content-type':'text/event-stream'})
-      for(const [d,f] of [[delta,null],[{},tool?'tool_calls':'stop']]) res.write(`data: ${JSON.stringify({id:'contract',object:'chat.completion.chunk',created:1,model:'fixture',choices:[{index:0,delta:d,finish_reason:f}]})}\n\n`)
+      for(const [d,f] of [[delta,null],[{},tool?'tool_calls':'stop']]) res.write(`data: ${JSON.stringify({id:'contract',object:'chat.completion.chunk',created:1,model:'fixture',choices:[{index:0,delta:documentModelDelta(d),finish_reason:f}]})}\n\n`)
       res.end('data: [DONE]\n\n')
     } catch(error){ failure=error;res.writeHead(400).end() }
   })
@@ -170,7 +178,7 @@ test('Pi local formatting fixes only the locked value and does not repeatedly co
   patchPart('[Content_Types].xml','</Types>','<Override PartName="/word/footerTest.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>')
   parts['word/footerTest.xml'] = new TextEncoder().encode(`<w:ftr xmlns:w="${W}">${richParagraph('保留页脚')}</w:ftr>`)
   const tableDocument = zipSync(parts)
-  for (scenario of ['repeat','oscillate','compliant','unrelated-proof','batch-repeat','batch-conflict','repeat-read','full-conflict','mixed-omission','ordinary-ledger','plan-before-read','ledger-unbound','ledger-invalid','ledger-resume','bound-tables','scoped-tables','scoped-table-write']) await t.test(scenario,async()=>{
+  for (scenario of ['repeat','oscillate','compliant','unrelated-proof','batch-repeat','batch-conflict','repeat-read','full-conflict','mixed-omission','ordinary-ledger','single-json-plan','plan-before-read','ledger-unbound','ledger-invalid','ledger-resume','bound-tables','scoped-tables','scoped-table-write']) await t.test(scenario,async()=>{
     turns=0;first=undefined
     const tableScenario = ['bound-tables','scoped-tables','scoped-table-write'].includes(scenario)
     const start=tableScenario?tableDocument:['unrelated-proof','batch-repeat','batch-conflict','mixed-omission'].includes(scenario)?documentFixture(richParagraph('保留正文')+richParagraph('目标段落','<w:outlineLvl w:val="0"/>')):fixture(scenario==='compliant')
@@ -178,7 +186,7 @@ test('Pi local formatting fixes only the locked value and does not repeatedly co
     assert.equal(upload.status,201)
     const url=`${base}/${(await upload.json()).id}`
     const messages={repeat:'把第二段改为居中。','repeat-read':'只检查格式','unrelated-proof':'设置标题居中；标题字号12磅','full-conflict':'全文排版：正文12磅','mixed-omission':'设置标题居中；生成正式目录；正文页码从1开始。','ordinary-ledger':'整理这个文档','plan-before-read':'调整摘要标题的对齐为居中','bound-tables':'两组数据做成三线表。标题和正文保持原样。','scoped-tables':'将第二组数据做成三线表。'}
-    const message=(scenario==='scoped-table-write'?messages['scoped-tables']:messages[scenario])??(scenario.startsWith('ledger-')?'整理这个文档':scenario.startsWith('batch-')?'统一标题居中':'只改第二段为居中，其余保持不变。')
+    const message=(scenario==='scoped-table-write'?messages['scoped-tables']:messages[scenario])??(scenario.startsWith('ledger-') || scenario==='single-json-plan'?'整理这个文档':scenario.startsWith('batch-')?'统一标题居中':'只改第二段为居中，其余保持不变。')
     const response=await fetch(url+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message,revision:1}),signal:AbortSignal.timeout(15000)})
     assert.equal(response.status,200)
     const body=await response.text()
@@ -189,7 +197,7 @@ test('Pi local formatting fixes only the locked value and does not repeatedly co
     if (scenario === 'plan-before-read') {
       const events = frames(body,'tool')
       assert.ok(events.some(event=>event.id==='plan-before-read-1'&&event.state==='error'), '未登记清单仍可写入文档')
-      assert.ok(events.some(event=>event.id==='plan-before-read-2'&&event.state==='error'), '未登记清单仍可读取文档正文')
+      assert.ok(events.some(event=>event.id==='plan-before-read-2'&&event.state==='complete'), '定位目标无需先登记清单')
       assert.ok(events.some(event=>event.id==='plan-before-read-4'&&event.state==='complete'))
       assert.deepEqual(events.filter(event=>event.state==='running'&&event.name==='inspect_document').map(event=>event.label),
         ['读取文档概况','核对 1 处指定段落','按关键词定位段落'])
@@ -249,6 +257,14 @@ test('Pi local formatting fixes only the locked value and does not repeatedly co
       assert.equal(properties(saved)[1].getElementsByTagNameNS(W,'jc')[0]?.getAttributeNS(W,'val'),'center')
       return
     }
+    if(scenario==='single-json-plan') {
+      assert.equal(result.state,'complete')
+      assert.equal(result.committedRevisions.length,1)
+      assert.equal(result.checklist.items.length,2)
+      assert.ok(result.checklist.items.every(item=>item.proof?.passed === true && item.revision===2))
+      assert.equal(frames(body,'tool').filter(event=>event.state==='running').length,1)
+      return
+    }
     if(scenario==='ledger-resume') {
       assert.equal(turns,3)
       assert.equal(result.state,'partial');assert.equal(result.currentRevision,2)
@@ -286,11 +302,11 @@ test('Pi local formatting fixes only the locked value and does not repeatedly co
       assert.match(body,/"id":"unrelated-proof-1","state":"error"/u);return
     }
     if(scenario==='full-conflict') {
-      assert.equal(first.length,5);assert.equal(result.state,'partial');assert.equal(result.committedRevisions.length,0)
+      assert.ok(first.some(op => op.name === 'verify_formatting'));assert.equal(result.state,'partial');assert.equal(result.committedRevisions.length,0)
       assert.deepEqual(saved,Buffer.from(start));assert.match(body,/"id":"full-conflict-0","state":"error"/u);return
     }
     if(scenario==='mixed-omission') {
-      const names=first.map(tool=>tool.function.name)
+      const names=first.map(op=>op.name)
       for(const name of ['apply_formatting','update_native_toc','set_section_page_numbers'])assert.ok(names.includes(name),name)
       assert.equal(result.state,'partial');assert.equal(result.committedRevisions.length,1)
       assert.ok(result.checklist.items.find(item=>item.label==='设置标题居中')?.proof?.passed)

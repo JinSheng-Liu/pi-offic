@@ -220,7 +220,7 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
     const update = directoryPreviewUpdate.value
     const directoryOnly = update?.id === documentId.value &&
       update.from === previewRevision.value && update.to === revision.value && !dirty.value
-    return !documentId.value || saving.value || documentBusy.value || refreshingAfterTask.value ||
+    return !documentId.value || candidateShown.value === documentId.value || saving.value || documentBusy.value || refreshingAfterTask.value ||
       (previewBehind.value && !directoryOnly) || (dirty.value && editingBlocked.value)
   })
 
@@ -785,18 +785,29 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
 
     let firstCommitNoticeAt: number | undefined
     let measuredFirstPreview = false
+    let wantedCandidate: { key: string; sequence: number } | undefined
+    let loadedCandidate: typeof wantedCandidate
     performance.clearMeasures('studio:first-saved-draft-loaded')
     // 多个提交事件共享预览刷新队列，切换文档后旧队列停止刷新。
     const queuePreview = createDraftRefreshQueue(
       async () => {
+        if (wantedCandidate) {
+          const candidate = wantedCandidate
+          const latest = await syncPreview(targetDocId, revision.value, candidate)
+          loadedCandidate = {key:candidate.key, sequence:latest ?? candidate.sequence}
+          return
+        }
         const before = previewRevision.value
         await syncPreview(targetDocId, revision.value)
+        loadedCandidate = undefined
         if (!measuredFirstPreview && firstCommitNoticeAt !== undefined && documentId.value === targetDocId && previewRevision.value > before) {
           measuredFirstPreview = true
           performance.measure('studio:first-saved-draft-loaded', { start: firstCommitNoticeAt, end: performance.now() })
         }
       },
-      () => documentId.value === targetDocId && previewRevision.value < revision.value,
+      () => documentId.value === targetDocId && (wantedCandidate
+        ? wantedCandidate.key !== loadedCandidate?.key || wantedCandidate.sequence > loadedCandidate.sequence
+        : candidateShown.value === targetDocId || previewRevision.value < revision.value),
     )
 
     try {
@@ -806,6 +817,7 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
         body: JSON.stringify({
           message: wirePrompt,
           revision: revision.value,
+          ...(nativeTocPageCacheReady.value && {directoryLayout:true}),
           ...(!template && !sample && !resumeTemplate && activeSelection?.exact ? {selection:activeSelection.exact} : {}),
           ...(sample ? {sampleTemplate:sample} : {}),
           ...(template
@@ -862,11 +874,25 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
         applyAgentActivity(reply, event, payload)
         applyReplyTextEvent(reply, event, payload)
         if (event === 'checklist' && Array.isArray(payload.items)) updateReplyChecklist(payload.items)
+        if (event === 'directory_layout' && payload.id === targetDocId && typeof payload.key === 'string' &&
+          Number.isSafeInteger(payload.revision) && Array.isArray(payload.anchors) && payload.anchors.every((anchor:unknown) => typeof anchor === 'string')) {
+          reply.status = '正在核对目录页码'
+          return queuePreview().catch(() => {}).then(() => submitTaskDirectoryLayout(targetDocId, payload.revision, payload.key, payload.anchors))
+        }
+        if (event === 'candidate_preview' && payload.id === targetDocId && typeof payload.key === 'string') {
+          if (payload.ended) {
+            if (wantedCandidate?.key === payload.key) wantedCandidate = undefined
+          } else if (Number.isSafeInteger(payload.sequence) && payload.sequence > 0) {
+            wantedCandidate = { key: payload.key, sequence: payload.sequence }
+          }
+          return queuePreview().catch(() => { previewSyncFailed.value = true })
+        }
         if (
           event === 'document' &&
           payload.id === targetDocId &&
           payload.revision > revision.value
         ) {
+          wantedCandidate = undefined
           firstCommitNoticeAt ??= performance.now()
           revision.value = payload.revision
           reply.savedChanges = true
@@ -889,6 +915,10 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
             })
         }
         if (event === 'task_result') {
+          if (Number.isSafeInteger(payload.currentRevision) &&
+            payload.verifiedRequirements?.itemIds?.includes('toc-page-numbers')) {
+            markTaskDirectorySaved(targetDocId, payload.currentRevision)
+          }
           reply.savedChanges = Boolean(payload.committedRevisions?.length) || reply.savedChanges
           if (Array.isArray(payload.checklist?.items)) updateReplyChecklist(payload.checklist.items)
           if (!reply.taskNote && !payload.templateApplication && payload.state === 'partial' &&
@@ -933,6 +963,9 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
       if (!dirty.value && targetDocId) {
         try {
           await refreshMetadataOnly(targetDocId)
+          if (documentId.value === targetDocId && candidateShown.value === targetDocId) {
+            await syncPreview(targetDocId, revision.value)
+          }
           if (
             (template || sample || resumeTemplate) &&
             !lastTemplateTask.value &&
@@ -1007,7 +1040,7 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
     })
   }
 
-  const { syncPreview, saveFile, exportFile, exporting } = createWorkspaceDocumentIO(requests, {
+  const { syncPreview, candidateShown, submitTaskDirectoryLayout, markTaskDirectorySaved, saveFile, exportFile, exporting } = createWorkspaceDocumentIO(requests, {
     editorRef, documentId, fileName, revision, previewRevision, directoryPreviewUpdate, dirty, saving,
     previewBehind, isBlankDraft, exportBlocked, pendingTask, errorMessage, styleCatalog,
     canRefreshDirectory: computed(() => nativeTocPageCacheReady.value && !aiBusy.value && !documentBusy.value && !refreshingAfterTask.value && !dirty.value && !saving.value && !pendingTask.value),

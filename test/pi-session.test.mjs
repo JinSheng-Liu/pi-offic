@@ -17,8 +17,8 @@ test('native Pi compaction and restored session retain document tools and system
     const payload=JSON.parse(body);requests.push(payload)
     const chunk=(delta,finish_reason=null)=>({id:'native',object:'chat.completion.chunk',created:1,model:'test-model',choices:[{index:0,delta,finish_reason}]})
     res.writeHead(200,{'content-type':'text/event-stream'})
-    if(mode==='tool' || mode==='script'){
-      const tool = mode === 'script' ? {name:'codemode',arguments:JSON.stringify({code:'const result = await tools.inspect_document({}); text(result);'})} : {name:'inspect_document',arguments:'{}'}
+    if(mode==='tool'){
+      const tool = {name:'inspect_document', arguments:'{}'}
       mode='finish'
       assert.ok(payload.tools.some(t=>t.function.name==='inspect_document'))
       assert.match(JSON.stringify(payload.messages),/PRESERVE_DOCUMENT/)
@@ -57,10 +57,7 @@ test('native Pi compaction and restored session retain document tools and system
     runtime=await make(SessionManager.continueRecent(dir,join(dir,'sessions')))
     mode='tool';await runtime.prompt('Read current document before continuing.',{expandPromptTemplates:false})
     assert.equal(called,1)
-    assert.deepEqual(runtime.agent.state.tools.map(t=>t.name),['inspect_document','codemode'])
-    mode='script';await runtime.prompt('Read the current document through codemode.',{expandPromptTemplates:false})
-    assert.equal(called,2)
-    assert.ok(requests.some(p=>p.messages?.some(m=>m.role==='tool' && String(m.content).includes('Script completed') && String(m.content).includes('revision 1'))))
+    assert.deepEqual(runtime.agent.state.tools.map(t=>t.name),['inspect_document'])
     assert.ok(requests.some(p=>!p.tools?.length),'native summary request used')
   }finally{runtime?.dispose();endpoint.closeAllConnections();await new Promise(resolve=>endpoint.close(resolve));await rm(dir,{recursive:true,force:true})}
 })

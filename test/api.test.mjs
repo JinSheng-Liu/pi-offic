@@ -1,3 +1,4 @@
+import { declaredDocumentOperations, documentModelDelta } from './helpers/document-model-tools.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -20,11 +21,13 @@ test('HTTP model stream completes, releases task lock and persists conversation'
     assert.ok(request.tools?.some(tool=>tool.function.name==='inspect_document'),'document requests must include actual tool declarations')
     assert.ok(!request.tools.some(tool=>['codemode','execute_format_plan','inspect_rendered_page','report_rendered_page'].includes(tool.function.name)))
     assert.ok(!request.messages.some(message=>Array.isArray(message.content)&&message.content.some(part=>part.type==='image_url')))
-    if(mode==='numbering')assert.ok(request.tools.some(tool=>tool.function.name==='apply_native_numbering'))
+    const declared = declaredDocumentOperations(request.tools)
+    if(mode==='numbering')assert.ok(declared.some(op=>op.name==='apply_native_numbering'))
     if (mode === 'commit-fail') {
       if(callCount++===0){
         res.writeHead(200,{'content-type':'text/event-stream'})
         const chunk={id:'partial',object:'chat.completion.chunk',created:1,model:'test-model',choices:[{index:0,delta:{role:'assistant',tool_calls:[{index:0,id:'partial-write',type:'function',function:{name:'apply_formatting',arguments:JSON.stringify({revision:1,operations:[{scope:'sections',sectionIndices:[0],margins:{top:1000}}]})}}]},finish_reason:null}]}
+        chunk.choices[0].delta = documentModelDelta(chunk.choices[0].delta)
         res.write(`data: ${JSON.stringify(chunk)}\n\n`);chunk.choices[0].delta={};chunk.choices[0].finish_reason='tool_calls';res.write(`data: ${JSON.stringify(chunk)}\n\n`);res.end('data: [DONE]\n\n');return
       }
       req.socket.destroy();return
@@ -33,7 +36,7 @@ test('HTTP model stream completes, releases task lock and persists conversation'
     if (mode === 'disconnect') { req.socket.destroy(); return }
     if (mode === 'slow') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.flushHeaders(); return }
     res.writeHead(200, { 'content-type': 'text/event-stream' })
-    const chunk = (delta, finish_reason = null) => ({ id: 'test', object: 'chat.completion.chunk', created: 1, model: 'test-model', choices: [{ index: 0, delta, finish_reason }] })
+    const chunk = (delta, finish_reason = null) => ({ id: 'test', object: 'chat.completion.chunk', created: 1, model: 'test-model', choices: [{ index: 0, delta:documentModelDelta(delta), finish_reason }] })
     if (mode === 'large-verification' || mode === 'checkpoint-resume') {
       const step = callCount++
       const last = request.messages.findLast(message => message.role === 'tool')
@@ -115,7 +118,7 @@ test('HTTP model stream completes, releases task lock and persists conversation'
     if (mode === 'header-footer') {
       const step = callCount++
       if (step === 0) {
-        assert.ok(request.tools.some(tool => tool.function.name === 'set_header_footer'))
+        assert.ok(declared.some(op => op.name === 'set_header_footer'))
         const args = { revision: 1, sectionIndices: [0], kind: 'header', variant: 'first', text: '首页页眉', titlePage: true }
         const call = { index: 0, id: 'header-footer', type: 'function', function: { name: 'set_header_footer', arguments: JSON.stringify(args) } }
         res.write(`data: ${JSON.stringify(chunk({ role: 'assistant', tool_calls: [call] }))}\n\n`)
@@ -199,34 +202,24 @@ test('HTTP model stream completes, releases task lock and persists conversation'
     }
     if (mode === 'skills') {
       const step = callCount++
-      if (step === 0) {
+      if (!step) {
         const system = request.messages.find(m => ['system','developer'].includes(m.role)).content
-        assert.match(system, /docx-academic/)
-        assert.doesNotMatch(system, /不存在通用的论文字号组合/)
-      }
-      if (step === 1) {
-        const result = JSON.parse(request.messages.filter(m => m.role === 'tool').at(-1).content)
-        assert.equal(result.name, 'docx-academic')
-        assert.match(result.content, /不存在通用的论文字号组合/)
-      }
-      if (step === 2) {
-        const result = JSON.parse(request.messages.filter(m => m.role === 'tool').at(-1).content)
-        assert.equal(result.name, 'docx-validation')
-        assert.equal(result.section, 'cases')
-        assert.match(result.content, /两组数据转换的交付/)
-      }
-      if (step === 3) {
+        assert.match(system, /# 文档排版/u)
+        assert.doesNotMatch(system, /docx-academic/u)
+        assert.ok(!request.tools.some(tool=>tool.function.name==='load_document_skill'))
+      } else {
         const result = JSON.parse(request.messages.filter(m => m.role === 'tool').at(-1).content)
         assert.equal(result.view, 'summary')
-        assert.equal(result.items.length, 0)
         assert.equal(result.revision, 3)
+        assert.equal(result.profile?.documentType, ['thesis','contract'][step-1])
       }
-      if (step < 3) {
-        const name = step < 2 ? 'load_document_skill' : 'inspect_document'
-        const args = [{name:'docx-academic'}, {name:'docx-validation',section:'cases'}, {view:'summary'}][step]
-        res.write(`data: ${JSON.stringify(chunk({role:'assistant',tool_calls:[{index:0,id:`skill-${step}`,type:'function',function:{name,arguments:JSON.stringify(args)}}]}))}\n\n`)
-        res.write(`data: ${JSON.stringify(chunk({}, 'tool_calls'))}\n\n`)
-        res.end('data: [DONE]\n\n'); return
+      if (step < 2) {
+        const call = {index:0,id:'profile-'+step,type:'function',function:{name:'inspect_document',arguments:JSON.stringify({view:'summary',profile:['thesis','contract'][step]})}}
+        for (const [delta,reason] of [[{role:'assistant',tool_calls:[call]},null],[{},'tool_calls']]) {
+          res.write('data: '+JSON.stringify(chunk(delta,reason))+'\n\n')
+        }
+        res.end('data: [DONE]\n\n')
+        return
       }
     }
     if (mode === 'repair' && callCount < 2) {
@@ -460,9 +453,11 @@ test('HTTP model stream completes, releases task lock and persists conversation'
     assert.equal((await jsonRequest(path)).body.revision, 3)
     assert.equal((await jsonRequest(path + '/outline')).body.sections[0].margins.top, 900)
     mode = 'skills'; callCount = 0
-    const skillResponse = await fetch(base + path + '/chat', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message:'读取论文排版技能和结构摘要',revision:3})})
+    const skillResponse = await fetch(base + path + '/chat', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message:'读取论文和合同的排版模板与结构摘要',revision:3})})
     const skillEvents = await skillResponse.text()
-    assert.match(skillEvents, /加载排版技能/)
+    assert.match(skillEvents, /读取文档概况/)
+    assert.doesNotMatch(skillEvents, /load_document_skill/)
+    assert.equal(callCount, 3)
     assert.match(skillEvents, /event: done/)
     assert.doesNotMatch(skillEvents, /event: document|event: error/)
     assert.equal((await jsonRequest(path)).body.revision, 3)

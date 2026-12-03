@@ -72,7 +72,7 @@ export function resolveParagraphScope(bytes, request, selection) {
 }
 
 const nonWriting = new Set(['inspect_document','analyze_formatting','audit_numbering','audit_reference_front_matter',
-  'validate_document','verify_formatting','read_task_request','read_task_report','load_document_skill','update_task_checklist'])
+  'validate_document','verify_formatting','read_task_request','read_task_report','update_task_checklist'])
 const paragraphOps = new Set(['indices','text','namedStyle','characterStyle'])
 
 export function assertParagraphScope(scope, toolName, args) {

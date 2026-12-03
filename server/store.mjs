@@ -26,6 +26,7 @@ export class DocumentStore {
     this.fileOperations = new Map()
     this.workflow = new DocumentWorkflow(this)
     this.commitListeners = new Set()
+    this.candidatePreviews = new Map()
   }
 
   withTask(task, operation) { return this.taskContext.run(task, operation) }
@@ -34,6 +35,12 @@ export class DocumentStore {
     return task ? this.withTask({ ...task, stepLabel: label }, operation) : operation()
   }
   onCommit(listener) { this.commitListeners.add(listener); return () => this.commitListeners.delete(listener) }
+  readCandidatePreview(id, key) {
+    const preview = this.candidatePreviews.get(id)
+    if (!preview || preview.key !== key) throw problem('候选稿预览已更新', 404)
+    return preview
+  }
+
   folder(id) {
     if (!/^[a-f0-9-]{36}$/.test(id)) throw problem('文档 ID 无效')
     return join(this.root, id)
@@ -184,7 +191,13 @@ export class DocumentStore {
         if (documentId !== id || (expected !== undefined && expected !== meta.revision)) throw conflict()
         return run(meta)
       }
-      // 中间修订只用于刷新段落坐标，外部读者始终只能读到已保存稿。
+      const publishPreview = this.taskContext.getStore()?.publishPreview
+      const key = publishPreview ? randomUUID() : undefined
+      let previewed = false
+      const notifyPreview = preview => {
+        try { publishPreview(preview) } catch { /* 预览流断开不影响稿件提交。 */ }
+      }
+      // 临时候选稿只用于预览，查稿和导出仍按正式修订读取。
       const draft = {
         taskContext: this.taskContext,
         metadata: documentId => applyToCurrent(documentId, undefined, value => value),
@@ -193,24 +206,37 @@ export class DocumentStore {
         assertWritable: this.assertWritable.bind(this),
         withStep: (_label, run) => run(),
         sampleSource: hash => this.sampleSource(hash),
-        commit: async (previous, nextBytes, _summary, validation) => {
+        commit: async (previous, nextBytes, stepSummary, validation) => {
           if (previous !== meta) throw conflict()
           bytes = nextBytes
           meta = {...meta, revision: meta.revision + 1, current: {hash: digest(bytes), validation}}
+          if (key) {
+            previewed = true
+            const sequence = meta.revision - revision
+            this.candidatePreviews.set(id, {key, sequence, bytes})
+            notifyPreview({id, key, sequence, summary: stepSummary})
+          }
           return meta
         },
       }
       draft.workflow = new DocumentWorkflow(draft)
       draft.apply = (documentId, expected, operations, stageSignal) =>
         draft.workflow.execute(documentId, expected, {kind:'format', operations}, stageSignal)
-      const result = await operation(draft)
-      signal?.throwIfAborted()
-      if (meta.current.hash === original.current.hash) return {result, revision}
-      const validation = {...meta.current.validation}
-      // 多步套版可能重排结构，最后一步的回执无法代表整批坐标映射。
-      if (meta.revision > revision + 1) delete validation.operationReceipt
-      const saved = await this.commit(original, bytes, summary, validation, this.taskContext.getStore())
-      return {result, revision:saved.revision}
+      try {
+        const result = await operation(draft)
+        signal?.throwIfAborted()
+        if (meta.current.hash === original.current.hash) return {result, revision}
+        const validation = {...meta.current.validation}
+        // 多步套版可能重排结构，最后一步的回执无法代表整批坐标映射。
+        if (meta.revision > revision + 1) delete validation.operationReceipt
+        const saved = await this.commit(original, bytes, summary, validation, this.taskContext.getStore())
+        return {result, revision:saved.revision}
+      } finally {
+        if (previewed) {
+          this.candidatePreviews.delete(id)
+          notifyPreview({id, key, ended: true})
+        }
+      }
     })
   }
 
@@ -291,15 +317,24 @@ export class DocumentStore {
     return next
   }
 
-  async saveTocPages(id, revision, pages) {
+  async saveTocPages(id, revision, pages, {task, signal} = {}) {
     return this.exclusive(id, revision, async meta => {
-      if (meta.activeTask) throw unfinished()
+      if (task) this.assertWritable(meta, task)
+      else if (meta.activeTask) throw unfinished()
       const source = await this.bytes(id, revision)
       const {bytes, affected} = writeNativeTocPageCache(source, pages)
       if (!affected) return meta
-      const validation = {...meta.current.validation, nativeTocPageCache:{entries:pages.length, source:'studio-preview'}}
+      const validation = {...meta.current.validation, operationReceipt:{kind:'toc-page-cache'},
+        nativeTocPageCache:{entries:pages.length, source:'studio-preview'}}
+      const fullReceipt = validation.fullFormatReceipt
+      // 写回函数已经回读所有字段，并证明只有页码缓存发生变化。
+      if (fullReceipt?.verification?.revision === revision && fullReceipt.verification.hash === meta.current.hash) {
+        const {packageHash:_previous, ...proof} = fullReceipt.verification
+        validation.fullFormatReceipt = {...fullReceipt, verification:{...proof, revision:revision+1, hash:digest(bytes)}}
+      }
       const preview = meta.preview ? {...meta.preview, revision:revision+1} : undefined
-      return this.commit(meta, bytes, '保存目录页码', validation, undefined, preview)
+      signal?.throwIfAborted()
+      return this.commit(meta, bytes, '保存目录页码', validation, task, preview)
     })
   }
 

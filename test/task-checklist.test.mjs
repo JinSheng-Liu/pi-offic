@@ -109,7 +109,7 @@ test('an explicit accurate TOC page-number request stays unresolved', async () =
   } })
   assert.equal(checklist.stopReason, 'blocked')
   assert.equal(checklist.continuations, 0)
-  assert.match(checklist.items.find(item => item.id === 'toc-page-numbers').reason, /不重算目录实际页码/)
+  assert.match(checklist.items.find(item => item.id === 'toc-page-numbers').reason, /目录页码尚未通过核验/)
 })
 
 test('legacy cover pagination does not hold a formatted task open', async () => {

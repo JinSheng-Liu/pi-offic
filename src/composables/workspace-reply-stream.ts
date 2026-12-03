@@ -17,8 +17,6 @@ type ActivityPayload = {
   index?: number
   name?: string
   label?: string
-  skill?: string
-  section?: string
   state?: string
   summary?: string
   input?: string
@@ -49,9 +47,7 @@ export function applyAgentActivity(
     if (payload.summary) activity.detail = payload.summary
     if (payload.output) activity.output = payload.output
   } else {
-    const kind = payload.name === 'load_document_skill' ? 'skill' : 'tool'
-    const tag = kind === 'skill' ? payload.skill || payload.name : payload.name
-    activities.push({ id, kind, label: payload.label || payload.name, tag, detail: payload.section ?? payload.summary, state,
+    activities.push({ id, kind: 'tool', label: payload.label || payload.name, tag: payload.name, detail: payload.summary, state,
       input: payload.input, output: payload.output })
   }
 }

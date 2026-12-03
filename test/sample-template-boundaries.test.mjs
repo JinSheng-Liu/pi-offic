@@ -52,6 +52,12 @@ test('explicit sample size resolves only that role size gap without mutating ext
   assert.throws(()=>sampleTemplateApplication(sample,'正文改为12磅；正文改为14磅'),/冲突/u)
 })
 
+test('sample formatting accepts directory page writeback as a task requirement', () => {
+  const prompt = '按样板排版。正文改为12磅。重算并核对目录页码。'
+  assert.equal(sampleTemplateApplication(sample,prompt).template.rules.body.font.size,12)
+  assert.throws(() => sampleTemplateApplication(sample,prompt+'目录保持原样。'), /要求冲突/u)
+})
+
 test('sample extraction does not learn heading typography from Normal prose with outline levels',async()=>{
   const paragraphs=richParagraph('第一章 绪论','<w:outlineLvl w:val="0"/>')
     +richParagraph('1.1.1 命中率对比','<w:pStyle w:val="Heading3"/><w:outlineLvl w:val="2"/>','<w:rFonts w:eastAsia="黑体" w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="24"/>')

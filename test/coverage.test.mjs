@@ -24,3 +24,11 @@ test('coverage distinguishes heading evidence, missing boundaries and blocked ca
   data.paragraphs.push({index:5,text:'摘要'})
   assert.equal(documentCoverage(data).regions.find(x=>x.region==='abstract').status,'ambiguous')
 })
+
+test('a linked directory row with an empty page cache does not become a body region title', () => {
+  const {regions} = documentCoverage({paragraphs:[
+    {index:1,text:'参考文献\t',style:'WPSCustomStyle',linkedDirectoryEntry:true},
+    {index:20,text:'参考文献',heading:1},
+  ]})
+  assert.deepEqual(regions.find(region => region.region === 'references').headingIndices,[20])
+})
