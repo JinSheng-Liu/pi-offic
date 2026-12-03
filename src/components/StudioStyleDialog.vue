@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import WorkspaceDialog from './WorkspaceDialog.vue'
-import { api } from '../lib/api'
+import { useWorkspaceRequests } from '../composables/useWorkspaceRequests'
 
 type StyleFont = { size?: number; color?: string }
 export type StyleEdit = {
@@ -11,6 +11,7 @@ export type StyleEdit = {
 type Impact = { body: number; other: number; changed: boolean; confirmation: string }
 const props = defineProps<{ edit: StyleEdit | null; commit: (path: 'format' | 'style-update', input: object, id: string, revision: number) => Promise<void> }>()
 const emit = defineEmits<{ close: [] }>()
+const { api } = useWorkspaceRequests()
 const busy = ref(false)
 const name = ref('')
 const size = ref<number | string>('')

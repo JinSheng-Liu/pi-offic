@@ -9,14 +9,14 @@ import { encodeXml } from '../server/document/word-parts.mjs'
 import { flowObjects } from '../server/document/objects/object-flow.mjs'
 
 const root = resolve(process.argv[2] || 'dist')
-const { chromium } = await import(process.env.PI_PLAYWRIGHT_CORE || 'playwright-core')
+const { chromium } = await import(process.env.PLAYWRIGHT_CORE_PATH || 'playwright-core')
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main'
 const source = flowObjects(floatingPictureFixture(), {
   scope: 'floatingObjects', objectLayout: 'inlinePicture', objectIndices: [0, 1],
 }).bytes
 const cases = [{}, { flipH: '1' }, { flipV: '1' }, { flipH: '1', flipV: '1' },
   { rot: '5400000' }, { rot: '1800000', flipH: '1' }]
-const browser = await chromium.launch({ executablePath: process.env.PI_CHROME, headless: true })
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true })
 try {
   let bytes
   const page = await browser.newPage({ viewport: { width: 1440, height: 1800 }, serviceWorkers: 'block' })

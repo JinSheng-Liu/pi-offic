@@ -9,7 +9,7 @@ import { documentFixture, paragraph, table } from './helpers/docx-fixture.mjs'
 // Run the actual Pi provider against a deterministic local Chat Completions endpoint.
 test('HTTP model stream completes, releases task lock and persists conversation', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'pi-api-'))
-  process.env.PI_DOCX_DATA_DIR = directory
+  process.env.DOCX_DATA_DIR = directory
   let mode = 'text'
   let callCount = 0
   let releaseStream
@@ -99,6 +99,19 @@ test('HTTP model stream completes, releases task lock and persists conversation'
         res.end('data: [DONE]\n\n'); return
       }
     }
+    const manualPlans = {
+      'header-footer': ['设置首页页眉'],
+      numbering: ['转换原生中文自动编号'],
+      tool: ['调整上边距为 900 twips'],
+      repair: ['设置页面和分栏', '设置段落间距'],
+    }
+    if (manualPlans[mode] && callCount === 0 && !request.messages.some(message => message.tool_call_id === `test-plan-${mode}`)) {
+      const items = manualPlans[mode].map((label, index) => ({id:`requested-${index}`,label,state:'pending'}))
+      const call = {index:0,id:`test-plan-${mode}`,type:'function',function:{name:'update_task_checklist',arguments:JSON.stringify({items})}}
+      res.write(`data: ${JSON.stringify(chunk({role:'assistant',tool_calls:[call]}))}\n\n`)
+      res.write(`data: ${JSON.stringify(chunk({},'tool_calls'))}\n\n`)
+      res.end('data: [DONE]\n\n');return
+    }
     if (mode === 'header-footer') {
       const step = callCount++
       if (step === 0) {
@@ -187,7 +200,7 @@ test('HTTP model stream completes, releases task lock and persists conversation'
     if (mode === 'skills') {
       const step = callCount++
       if (step === 0) {
-        const system = request.messages.find(m => m.role === 'system').content
+        const system = request.messages.find(m => ['system','developer'].includes(m.role)).content
         assert.match(system, /docx-academic/)
         assert.doesNotMatch(system, /不存在通用的论文字号组合/)
       }
@@ -396,13 +409,13 @@ test('HTTP model stream completes, releases task lock and persists conversation'
     mode='checklist';callCount=0
     const checklistResponse=await fetch(base+checklistPath+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message:'全文排版',revision:1})})
     const checklistEvents=await checklistResponse.text()
-    assert.equal(callCount,4);assert.match(checklistEvents,/event: checklist/);assert.doesNotMatch(checklistEvents,/event: error/)
+    assert.equal(callCount,1);assert.match(checklistEvents,/event: checklist/);assert.doesNotMatch(checklistEvents,/event: error/)
     const checklistResult=(await jsonRequest(checklistPath+'/task')).body.result
-    assert.equal(checklistResult.checklist.stopReason,'no-progress');assert.equal(checklistResult.checklist.continuations,1)
+    assert.equal(checklistResult.checklist.stopReason,'scope-pending');assert.equal(checklistResult.checklist.continuations,0)
     mode='text'
     const stalledResponse=await fetch(base+checklistPath+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message:'全文排版',revision:1})})
     const stalledEvents=await stalledResponse.text()
-    assert.match(stalledEvents,/no-progress/);assert.match(stalledEvents,/连续检查未产生/)
+    assert.match(stalledEvents,/scope-pending/);assert.doesNotMatch(stalledEvents,/宿主任务检查/)
     assert.equal((await jsonRequest(checklistPath+'/task')).body.result.state,'partial')
     const restoredHistory=(await jsonRequest(checklistPath+'/chat')).body.messages
     assert.equal(restoredHistory.at(-1).steps?.length || 0,0)

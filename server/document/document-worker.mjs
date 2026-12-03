@@ -7,7 +7,6 @@ import {inspect} from './structure.mjs'
 import {preflightFullStructure} from './tasks/full-format-batch.mjs'
 import {splitInlineAbstracts} from './front-matter/inline-abstracts.mjs'
 import { updateStyle } from './styles/update-style.mjs'
-import { prepareDirectoryExport, writeDirectoryExport } from './directory/directory-export.mjs'
 
 async function freeze(data) {
   const {bytes,rules,revision,options}=data
@@ -29,8 +28,6 @@ try {
     ? await computeBatch(data)
     : kind === 'audit' ? await auditPlan(data.bytes, data.steps)
       : kind === 'style-impact' ? updateStyle(data.bytes,data.input,data.revision)
-      : kind === 'directory-prepare' ? await prepareDirectoryExport(data.bytes, data.includeBytes)
-      : kind === 'directory-write' ? await writeDirectoryExport(data.bytes, data.evidence, data.plan)
       : kind === 'full-freeze' ? await freeze(data)
       : kind === 'full-audit' ? {
         groups:auditFullFormat(await inspect(data.bytes),data.manifest),

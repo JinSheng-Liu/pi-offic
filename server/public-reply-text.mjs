@@ -37,5 +37,5 @@ export function createPublicReplyText() {
 
 export function publicReplyText(text) {
   const filter = createPublicReplyText()
-  return filter.push(text) + filter.finish()
+  return (filter.push(text) + filter.finish()).replace(/需在 WPS 打开或下载副本后进行实际分页与域更新核验[。.]?|导出时，Studio 会尝试按自身分页重算可定位的目录页码[。.]?/gu, '').trim()
 }

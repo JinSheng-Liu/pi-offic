@@ -54,10 +54,10 @@ test('template extraction consults the configured model on unresolved excerpts a
   })
   model.listen(0, '127.0.0.1')
   await once(model, 'listening')
-  const previous = { PI_DOCX_DATA_DIR: process.env.PI_DOCX_DATA_DIR, OPENAI_API_KEY: process.env.OPENAI_API_KEY, PI_API_BASE_URL: process.env.PI_API_BASE_URL }
-  process.env.PI_DOCX_DATA_DIR = root
-  process.env.OPENAI_API_KEY = 'template-extract-test-placeholder'
-  process.env.PI_API_BASE_URL = 'http://127.0.0.1:' + model.address().port + '/v1'
+  const previous = { DOCX_DATA_DIR: process.env.DOCX_DATA_DIR, MODEL_API_KEY: process.env.MODEL_API_KEY, MODEL_BASE_URL: process.env.MODEL_BASE_URL }
+  process.env.DOCX_DATA_DIR = root
+  process.env.MODEL_API_KEY = 'template-extract-test-placeholder'
+  process.env.MODEL_BASE_URL = 'http://127.0.0.1:' + model.address().port + '/v1'
   let app
   t.after(async () => {
     if (app) await close(app)
@@ -171,9 +171,9 @@ test('template chat restores the original rule snapshot after cancellation, dele
   })
   model.listen(0, '127.0.0.1')
   await once(model, 'listening')
-  process.env.PI_DOCX_DATA_DIR = root
-  process.env.OPENAI_API_KEY = 'template-test-placeholder'
-  process.env.PI_API_BASE_URL = `http://127.0.0.1:${model.address().port}/v1`
+  process.env.DOCX_DATA_DIR = root
+  process.env.MODEL_API_KEY = 'template-test-placeholder'
+  process.env.MODEL_BASE_URL = `http://127.0.0.1:${model.address().port}/v1`
   t.after(async () => {
     if (app) await close(app)
     await close(model)
@@ -238,7 +238,13 @@ test('template chat restores the original rule snapshot after cancellation, dele
   assert.equal(sample.rules.body.font.size,12)
   const samplePath = await createDocument(['可明确归类的测试正文。'])
   const responseWithGap = await request(samplePath,{message:'按样板校排',revision:1,sampleTemplate:sample})
-  const partial = event(await responseWithGap.text(),'task_result')
+  const sampleEvents = await responseWithGap.text()
+  const partial = event(sampleEvents,'task_result')
+  assert.equal(calls, 0)
+  assert.match(sampleEvents, /正在定位文档和样板规则/u)
+  assert.match(sampleEvents, /"state":"running","summary":"正在回读格式"/u)
+  assert.match(sampleEvents, /"state":"running","name":"apply_layout_template"/u)
+  assert.match(sampleEvents, /"state":"complete","name":"apply_layout_template".*已核对/u)
   if(modelError)throw modelError
   assert.equal(partial.state,'partial')
   assert.equal(partial.templateApplication.rulesVerified,false)
@@ -370,5 +376,5 @@ test('template chat restores the original rule snapshot after cancellation, dele
   const main=Buffer.from(unpack(Buffer.from(await downloaded.arrayBuffer()))['word/document.xml']).toString()
   assert.match(main,/>学<\/w:t><w:tab\/><w:t>号：/u)
   assert.match(main,/PAGEREF PiCaptionPage\d+ /u)
-  assert.match(main,/>19<\/w:t>/u)
+  assert.doesNotMatch(main,/>19<\/w:t>/u)
 })

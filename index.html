@@ -3,7 +3,24 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#ffffff" />
+    <script>
+      try {
+        var saved = localStorage.getItem('pi-docx-theme');
+        var isExplicit = saved === 'dark' || saved === 'light';
+        var resolved = isExplicit
+          ? saved
+          : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+            ? 'dark'
+            : 'light';
+        document.documentElement.dataset.theme = resolved;
+        var cs = document.querySelector('meta[name="color-scheme"]');
+        if (cs) cs.setAttribute('content', isExplicit ? saved : 'light dark');
+        var tc = document.querySelector('meta[name="theme-color"]');
+        if (tc) tc.setAttribute('content', resolved === 'dark' ? '#131314' : '#ffffff');
+      } catch (e) {}
+    </script>
     <meta name="description" content="文序 DOCX 排版工作台，在本地整理文档结构、格式与页面细节。" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>文序 DOCX 排版工作台</title>

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="color-scheme" content="light dark">
+    <script>
+      try {
+        var s = localStorage.getItem('wenxu-admin-color-scheme');
+        if (s === 'light' || s === 'dark') {
+          document.querySelector('meta[name="color-scheme"]').content = s;
+        }
+      } catch (e) {}
+    </script>
+    <title>文序 · 管理后台</title>
+  </head>
+  <body>
+    <div id="admin-app"></div>
+    <noscript>请启用 JavaScript 以打开文序管理后台。</noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

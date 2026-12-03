@@ -1,12 +1,34 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {sampleTemplateApplication} from '../server/document/templates/sample-template.mjs'
+import {resolveChatTemplate} from '../server/chat-request.mjs'
 import {extractTemplateFromInspection} from '../server/document/templates/template-extract.mjs'
 import {inspect} from '../server/document/structure.mjs'
 import {documentFixture,richParagraph} from './helpers/docx-fixture.mjs'
 
 const sample={name:'样板',omitted:2,rules:{body:{font:{name:'宋体'}},heading3:{font:{name:'黑体'}}},
   unresolvedRequirements:['正文 · 字号','三级标题 · 字号','三级标题 · 字体','正文 · 文字规范冲突']}
+
+test('removing caption screenshots requires a direct request and conflicts with preserving pictures', () => {
+  const command = '移除表题附带的浮动截图'
+  assert.equal(sampleTemplateApplication(sample, '按样板排版').removeTableCaptionPictures, undefined)
+  assert.equal(sampleTemplateApplication(sample, `按样板排版，${command}`).removeTableCaptionPictures, true)
+  assert.throws(() => sampleTemplateApplication(sample, `不要${command}`), /补充要求/u)
+  assert.throws(() => sampleTemplateApplication(sample, `${command}，保留图片内容与尺寸`), /要求冲突/u)
+  assert.throws(() => sampleTemplateApplication(sample, `${command}，图片位置保持原样`), /要求冲突/u)
+})
+
+test('stored templates can use explicit screenshot cleanup without applying it to a paragraph selection', async () => {
+  const selection = {id:'template',version:1}
+  const templates = {requireVersion:async ()=>sample}
+  const message = '按模板排版，移除表题中的浮动截图'
+  assert.equal((await resolveChatTemplate({message,template:selection},null,templates)).removeTableCaptionPictures,true)
+  const quoted = '只参考示例“按模板排版，移除表题中的浮动截图，正文改为12磅”'
+  assert.equal((await resolveChatTemplate({message:quoted,template:selection},null,templates)).removeTableCaptionPictures,undefined)
+  const paragraph={index:0,text:'表 1 数据'}
+  await assert.rejects(resolveChatTemplate({message,template:{...selection,paragraph}},null,templates),/清除段落选区/u)
+  await assert.rejects(resolveChatTemplate({message:message+'；不要删除任何图片',template:selection},null,templates),/要求冲突/u)
+})
 
 test('sample explanation is bounded and cannot resolve a missing rule', () => {
   const input = { ...sample, requirementDetails: { '正文 · 字号': '样板出现 11.5、12 磅。' } }

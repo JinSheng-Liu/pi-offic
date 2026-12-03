@@ -62,16 +62,16 @@ button svg,
 }
 
 .button {
-  min-height: 34px;
+  min-height: 32px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 0 14px;
+  padding: 0 13px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 7px;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   background: transparent;
@@ -92,13 +92,14 @@ button svg,
 }
 
 .button-quiet {
-  background: var(--studio-control-bg);
+  background: var(--studio-elevated-pill);
   border-color: var(--studio-control-border);
   color: var(--studio-text);
+  box-shadow: 0 1px 1.5px rgba(24, 22, 18, 0.03);
 }
 
 .button-quiet:hover:not(:disabled) {
-  background: var(--studio-control-hover);
+  background: var(--studio-elevated-pill);
   border-color: var(--studio-border-strong);
   color: var(--studio-text);
 }
@@ -107,6 +108,8 @@ button svg,
   background: var(--studio-accent);
   border-color: transparent;
   color: var(--studio-on-accent);
+  font-weight: 500;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 2px rgba(24, 22, 18, 0.1);
 }
 
 .button-primary:hover:not(:disabled) {
@@ -175,4 +178,126 @@ button svg,
 .icon-button-compact.is-active:hover:not(:disabled) {
   background: var(--studio-accent-soft);
   color: var(--studio-accent);
+}
+
+/* ==================== 语义化不定进度加载环（原生 <progress>） ==================== */
+@property --arc-start {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@property --arc-end {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@property --progress-dash-animation {
+  syntax: '*';
+  inherits: false;
+  initial-value: , studio-progress-dash 2.4s ease-in-out infinite;
+}
+
+progress.studio-loading-spinner:indeterminate::-webkit-progress-bar {
+  display: none;
+  background: none;
+}
+
+progress.studio-loading-spinner:indeterminate::-webkit-progress-value {
+  display: none;
+  background: none;
+}
+
+progress.studio-loading-spinner:indeterminate::-moz-progress-bar {
+  display: none;
+  background: none;
+}
+
+progress.studio-loading-spinner:indeterminate::slider-fill {
+  display: none;
+  background: none;
+}
+
+progress.studio-loading-spinner:indeterminate {
+  --_from: calc(90deg + var(--arc-start, 0deg));
+  --_to: calc(90deg + var(--arc-end, 158deg));
+  --size: 13px;
+  --thickness: 2px;
+  --spinner-color: var(--studio-accent);
+  --track-color: color-mix(in srgb, var(--studio-muted) 22%, transparent);
+  --spinner-duration: 1.15s;
+  --_used-spinner-duration: var(--spinner-duration);
+
+  display: inline-block;
+  flex-shrink: 0;
+  position: relative;
+  width: var(--size);
+  height: var(--size);
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  appearance: none;
+  vertical-align: middle;
+  background: conic-gradient(
+      from var(--_from),
+      var(--spinner-color) calc(var(--_to) - var(--_from)),
+      transparent 0
+    )
+    var(--track-color);
+
+  @supports (background-clip: border-area) {
+    background-clip: border-area;
+    border: var(--thickness) solid transparent;
+    background-origin: border-box;
+  }
+
+  @supports not (background-clip: border-area) {
+    --clip-boundary: calc(100% - var(--thickness));
+    mask-image: radial-gradient(
+      farthest-side,
+      transparent calc(var(--clip-boundary) - 0.5px),
+      black var(--clip-boundary)
+    );
+    border: 0;
+  }
+
+  @media (forced-colors: active) {
+    forced-color-adjust: none;
+    --spinner-color: CanvasText;
+    --track-color: Canvas;
+  }
+
+  animation:
+    studio-progress-spin var(--_used-spinner-duration) linear infinite
+    var(--progress-dash-animation, );
+}
+
+@keyframes studio-progress-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@keyframes studio-progress-dash {
+  from {
+    --arc-start: 0deg;
+    --arc-end: 8deg;
+  }
+  50% {
+    --arc-start: 100deg;
+    --arc-end: 350deg;
+  }
+  to {
+    --arc-start: 360deg;
+    --arc-end: 368deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress.studio-loading-spinner:indeterminate {
+    --_used-spinner-duration: 6s;
+    --progress-dash-animation: ;
+    --arc-end: 158deg;
+  }
 }

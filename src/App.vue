@@ -7,37 +7,42 @@ import StudioStyleDialog, { type StyleEdit } from './components/StudioStyleDialo
 import ChatMessages from './components/ChatMessages.vue'
 import AgentActivityIndicator from './components/AgentActivityIndicator.vue'
 import WorkspaceSettingsDialogs from './components/WorkspaceSettingsDialogs.vue'
+import { useStudioAccount } from './composables/useStudioAccount'
+import { provideWorkspaceRequests } from './composables/useWorkspaceRequests'
+import { formatPoints } from './lib/studio-account'
 import LayoutTemplatesPage from './components/LayoutTemplatesPage.vue'
+import DocumentsLibraryPage from './components/DocumentsLibraryPage.vue'
 import LayoutTemplateResult from './components/LayoutTemplateResult.vue'
 import AgentCursor from './components/AgentCursor.vue'
 import StudioBrand from './components/StudioBrand.vue'
-import StudioMascot from './components/StudioMascot.vue'
+import HomeHeroHeading from './components/HomeHeroHeading.vue'
+import StudioFeedback from './components/StudioFeedback.vue'
+import ThemeToggle, { type ThemeToggleValue } from './components/ThemeToggle.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { VNode } from 'vue'
 import baseZhCN from '@docx-editor.dev/i18n/zh-CN'
 import {
   ArrowDownToLine,
   ArrowLeft,
+  ArrowUp,
   Check,
   ChevronDown,
+  ChevronsUpDown,
   FileText,
   FileUp,
+  FolderOpen,
   LayoutTemplate as LayoutTemplateIcon,
   ListTree,
   LoaderCircle,
-  MessageSquare,
-  Moon,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
-  Search,
   Send,
   Settings,
+  Sparkles,
   Square,
   SquarePen,
-  Sun,
-  Trash2,
   TriangleAlert,
   Undo2,
   X,
@@ -68,6 +73,7 @@ const zhCN = {
 
 const templatesPageOpen = ref(false)
 const templatesPageMounted = ref(false)
+const documentsPageOpen = ref(false)
 const templatesPageRef = ref<InstanceType<typeof LayoutTemplatesPage> | null>(null)
 const editingTemplateId = ref<string | null>(null)
 const templatePickerOpen = ref(false)
@@ -87,6 +93,28 @@ function openStyleEdit(mode: StyleEdit['mode'], styleId: string | null, name: st
 }
 
 const editorFrameRef = ref<HTMLElement | null>(null)
+const workspaceRoot = ref<HTMLElement | null>(null)
+const workspaceRequests = provideWorkspaceRequests()
+const { session: accountSession, workspaceId: accountWorkspaceId, canEnter, showDetails, refreshAfterTask } = useStudioAccount()
+const accountBalance = computed(() => {
+  const session = accountSession.value
+  return session ? formatPoints(session.user.balance, session.tokensPerPoint) + ' 积分' : ''
+})
+const accountInitial = computed(() => {
+  const email = accountSession.value?.user.email?.trim() || ''
+  return email ? email.slice(0, 1).toUpperCase() : 'U'
+})
+const accountNeedsAttention = computed(() => {
+  const user = accountSession.value?.user
+  return Boolean(user && (user.balance <= 0 || user.usage_pending))
+})
+function syncAccount() { if (workspaceRequests.isWorkspaceActive()) void refreshAfterTask().catch(() => {}) }
+watch(canEnter, allowed => {
+  if (allowed) return
+  // A native modal remains in the top layer when its workspace is hidden.
+  workspaceRoot.value?.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach(dialog => dialog.close())
+}, { flush: 'sync' })
+
 
 const {
   editorRef,
@@ -133,9 +161,7 @@ const {
   agentActionText,
   previewSyncFailed,
   retryPreview,
-  pendingTask,
   editingBlocked,
-  resumeTask,
   pausing,
   selectionContext,
   clearSelectionContext,
@@ -164,16 +190,30 @@ const {
   sendMessage,
   saveModelSettings,
   pauseTask,
-} = useStudioWorkspace({
-  isDocumentViewActive: () => !templatesPageOpen.value,
+} = useStudioWorkspace(workspaceRequests, {
+  isDocumentViewActive: () => canEnter.value && !templatesPageOpen.value && !documentsPageOpen.value,
   getEditorFrame: () => editorFrameRef.value,
+  onAccountRequired: status => { if (workspaceRequests.isWorkspaceActive()) showDetails(status) },
+  onTaskSettled: syncAccount,
 })
+
+async function prepareLogout() {
+  if (closingBlocked.value || exporting.value || homeLaunching.value) return false
+  if (needsSave.value && !(await saveFile())) return false
+  if (needsSave.value) return false
+  return await templatesPageRef.value?.prepareLogout() ?? true
+}
+function hasUnsavedChanges() {
+  return needsSave.value || Boolean(templatesPageRef.value?.hasUnsavedChanges())
+}
+defineExpose({ prepareLogout, hasUnsavedChanges })
 
 // 首页居中对话起草台状态
 const homePrompt = ref('')
 const homeFile = ref<File | null>(null)
 const homeSampleFile = ref<File | null>(null)
 const homeTemplate = ref<LayoutTemplate | null>(null)
+const homeDraggingSlot = ref<'source' | 'reference' | null>(null)
 const homeFileErrors = ref({ source: '', reference: '' })
 const homeTemplatePickerOpen = ref(false)
 const homeTemplatePickerFromSlash = ref(false)
@@ -208,19 +248,22 @@ const filteredHomeTemplates = computed(() => {
 })
 
 const homeActionLabel = computed(() => {
-  if (homeLaunching.value) return '正在打开…'
-  if (homeSampleFile.value && !homeFile.value) return '请先选待改文稿'
-  if (homeFile.value && homeSampleFile.value && !homePrompt.value.trim()) return '按样板校排'
-  const hasInstruction = Boolean(homePrompt.value.trim() || homeTemplate.value || homeSampleFile.value)
-  if (homeFile.value && hasInstruction) return '开始校排'
-  if (homeFile.value) return '打开文稿'
-  if (hasInstruction) return '新建并校排'
-  return '开始校排'
+  const opensDocument = homeFile.value && !homePrompt.value.trim() && !homeSampleFile.value && !homeTemplate.value
+  if (homeLaunching.value) return opensDocument ? '正在打开…' : '正在启动…'
+  return opensDocument ? '打开文档' : '开始排版'
 })
 
 const canSubmitHome = computed(
-  () => !homeLaunching.value && !documentBusy.value && (!homeSampleFile.value || Boolean(homeFile.value)) && Boolean(homeFile.value || homePrompt.value.trim() || homeTemplate.value),
+  () => !homeLaunching.value && !documentBusy.value && Boolean(homeFile.value),
 )
+
+function setHomeDraggingSlot(slot: 'source' | 'reference', active: boolean) {
+  if (active) {
+    homeDraggingSlot.value = slot
+  } else if (homeDraggingSlot.value === slot) {
+    homeDraggingSlot.value = null
+  }
+}
 
 function attachHomeFile(file: File, sample = false) {
   if (homeLaunching.value || documentBusy.value) return
@@ -245,7 +288,7 @@ function invalidHomeDrop(slot?: 'source' | 'reference') {
     homeFileErrors.value[slot] = '每次只拖入一份 DOCX 文件。'
     return
   }
-  errorMessage.value = '请将待改文稿和样板分别拖到对应文件框，每框只放一份 DOCX。'
+  errorMessage.value = '每个区域只能放一份 DOCX 文件。'
 }
 
 function toggleHomeTemplatePicker() {
@@ -355,6 +398,7 @@ function openSidebarDocument(id: string) {
   homeTemplatePickerOpen.value = false
   if (id === documentId.value) {
     templatesPageOpen.value = false
+    documentsPageOpen.value = false
     if (isMobile.value) mobileDocPane.value = 'editor'
     closeSidebarDrawer()
     return
@@ -364,6 +408,7 @@ function openSidebarDocument(id: string) {
     rect: null,
   }
   templatesPageOpen.value = false
+  documentsPageOpen.value = false
   if (isMobile.value) mobileDocPane.value = 'editor'
   closeSidebarDrawer()
   void switchDocument(id)
@@ -378,8 +423,22 @@ function openBlankDocument() {
     rect: null,
   }
   templatesPageOpen.value = false
+  documentsPageOpen.value = false
   if (isMobile.value) mobileDocPane.value = 'editor'
+  closeSidebarDrawer()
   createDocument()
+}
+
+function handleImportFromLibrary(file: File) {
+  if (!/\.docx$/i.test(file.name) || file.size > 20 * 1024 * 1024 || file.size === 0) {
+    errorMessage.value = '请选择非空且不超过 20 MB 的 DOCX 文件。'
+    return
+  }
+  templatesPageOpen.value = false
+  documentsPageOpen.value = false
+  if (isMobile.value) mobileDocPane.value = 'editor'
+  closeSidebarDrawer()
+  void uploadDocument(file)
 }
 
 function animateEnter(
@@ -480,12 +539,27 @@ function openTemplateManager(templateId: string | null = null) {
   templateSlashFilter.value = ''
   homeTemplateFilter.value = ''
   editingTemplateId.value = templateId
+  documentsPageOpen.value = false
   templatesPageMounted.value = true
   templatesPageOpen.value = true
   void refreshTemplates().catch(() => {})
   void nextTick(() => {
     templatesPageRef.value?.openTemplateById(templateId)
   })
+}
+
+function handleDocumentsRailClick() {
+  menuOpen.value = false
+  templatePickerOpen.value = false
+  templatePickerFromSlash.value = false
+  homeTemplatePickerOpen.value = false
+  homeTemplatePickerFromSlash.value = false
+  templateSlashFilter.value = ''
+  homeTemplateFilter.value = ''
+  closeSidebarDrawer()
+  templatesPageOpen.value = false
+  documentsPageOpen.value = true
+  void refreshList().catch(() => {})
 }
 
 function handleTemplatesRailClick() {
@@ -497,6 +571,7 @@ function handleTemplatesRailClick() {
   templateSlashFilter.value = ''
   homeTemplateFilter.value = ''
   closeSidebarDrawer()
+  documentsPageOpen.value = false
   if (templatesPageOpen.value) {
     // 已在模板页时点击左侧「排版模板」，返回第一层模板库画廊，而不是意外关闭模板页
     templatesPageRef.value?.requestGallery()
@@ -513,6 +588,7 @@ function switchToDocumentView() {
   templatePickerOpen.value = false
   homeTemplatePickerOpen.value = false
   templatesPageOpen.value = false
+  documentsPageOpen.value = false
   closeSidebarDrawer()
 }
 
@@ -605,6 +681,7 @@ function guardEditorInput(event: Event) {
   if (editingBlocked.value) blockBusyEditorInput(event)
 }
 
+const subPageOpen = computed(() => templatesPageOpen.value || documentsPageOpen.value)
 const {
   isMobile, isCompactViewport, mobileDocPane, sidebarToggleRef, sidebarDrawerOpen, desktopOverlaySidebar,
   sidebarOverlayMode, sidebarOpen,
@@ -612,14 +689,13 @@ const {
   MIN_ASSISTANT_WIDTH, maxAssistantWidth, assistantWidth, resizingAssistant,
   onAssistantResizeStart, onAssistantResizeMove, onAssistantResizeEnd, resetAssistantWidth,
   onAssistantResizerKeydown, updateViewportWidth,
-} = useWorkspaceViewport(documentId, templatesPageOpen)
+} = useWorkspaceViewport(documentId, subPageOpen)
 
 const outlineOpen = ref(
   typeof window !== 'undefined' && window.innerWidth <= 1024
     ? false
     : localStorage.getItem('pi-docx-outline') !== 'closed',
 )
-const searchQuery = ref('')
 const deleteTarget = ref<DocumentMeta | null>(null)
 const deleteDialogOpen = computed({
   get: () => Boolean(deleteTarget.value),
@@ -631,79 +707,57 @@ const stageDragOver = ref(false)
 const menuOpen = ref(false)
 const menuAnchorRef = ref<HTMLElement | null>(null)
 
-const theme = ref<'light' | 'dark'>(
-  localStorage.getItem('pi-docx-theme') === 'dark' ? 'dark' : 'light',
+function readStoredTheme(): ThemeToggleValue {
+  try {
+    const saved = localStorage.getItem('pi-docx-theme')
+    if (saved === 'dark' || saved === 'light') return saved
+    return 'system'
+  } catch {
+    return 'system'
+  }
+}
+
+const theme = ref<ThemeToggleValue>(readStoredTheme())
+const systemPrefersDark = ref(
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-color-scheme: dark)').matches
+    : false,
+)
+let colorSchemeMedia: MediaQueryList | null = null
+
+function handleSystemColorSchemeChange(event: MediaQueryListEvent) {
+  systemPrefersDark.value = event.matches
+}
+
+const resolvedTheme = computed<'light' | 'dark'>(() =>
+  theme.value === 'system' ? (systemPrefersDark.value ? 'dark' : 'light') : theme.value,
 )
 
-const filteredDocuments = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase()
-  if (!q) return documents.value
-  return documents.value.filter(
-    (doc) =>
-      doc.name.toLowerCase().includes(q) ||
-      Boolean(doc.preview?.title?.toLowerCase().includes(q)),
-  )
-})
-
-const groupedSidebarDocuments = computed(() => {
-  const now = new Date()
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-  const startOfYesterday = startOfToday - 86400000
-  const startOfWeek = startOfToday - 6 * 86400000
-
-  const buckets: { label: string; items: DocumentMeta[] }[] = [
-    { label: '今天', items: [] },
-    { label: '昨天', items: [] },
-    { label: '近 7 天', items: [] },
-    { label: '更早', items: [] },
-  ]
-
-  for (const doc of filteredDocuments.value) {
-    const ts = new Date(doc.updatedAt).getTime()
-    if (ts >= startOfToday) buckets[0]!.items.push(doc)
-    else if (ts >= startOfYesterday) buckets[1]!.items.push(doc)
-    else if (ts >= startOfWeek) buckets[2]!.items.push(doc)
-    else buckets[3]!.items.push(doc)
-  }
-
-  return buckets.filter((group) => group.items.length > 0)
-})
+const recentSidebarDocuments = computed(() => documents.value.slice(0, 5))
 
 function displayDocName(name: string) {
   return name.replace(/\.docx$/i, '')
 }
 
-function formatSidebarTime(value: string) {
-  const date = new Date(value)
-  const now = new Date()
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-  if (date.getTime() >= startOfToday) {
-    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-  }
-  return `${date.getMonth() + 1}/${date.getDate()}`
-}
-
-function formatSidebarMeta(doc: DocumentMeta) {
-  const parts: string[] = []
-  const preview = doc.preview
-  if (preview) {
-    if (preview.charCount <= 0) {
-      parts.push('空白')
-    } else if (preview.charCount >= 10000) {
-      parts.push(`${(preview.charCount / 10000).toFixed(1)}万字`)
-    } else {
-      parts.push(`${preview.charCount}字`)
-    }
-  }
-  parts.push(formatSidebarTime(doc.updatedAt))
-  return parts.join(' · ')
-}
-
 watch(
-  theme,
-  (value) => {
-    document.documentElement.dataset.theme = value
-    localStorage.setItem('pi-docx-theme', value)
+  [theme, resolvedTheme],
+  ([mode, resolved]) => {
+    document.documentElement.dataset.theme = resolved
+    document
+      .querySelector('meta[name="color-scheme"]')
+      ?.setAttribute('content', mode === 'system' ? 'light dark' : mode)
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', resolved === 'dark' ? '#131314' : '#ffffff')
+    try {
+      if (mode === 'system') {
+        localStorage.removeItem('pi-docx-theme')
+      } else {
+        localStorage.setItem('pi-docx-theme', mode)
+      }
+    } catch {
+      // 存储受限时仍保持当前会话主题生效
+    }
   },
   { immediate: true },
 )
@@ -715,6 +769,7 @@ watch(outlineOpen, (open) => {
 watch(documentId, (id, prevId) => {
   if (id) {
     templatesPageOpen.value = false
+    documentsPageOpen.value = false
     if (!prevId) {
       void nextTick(playWorkspaceEntrance)
     }
@@ -734,16 +789,23 @@ function goHome() {
   homeTemplatePickerOpen.value = false
   homeTemplatePickerFromSlash.value = false
   closeSidebarDrawer()
-  if (!documentId.value) {
-    templatesPageOpen.value = false
-    return
-  }
   templatesPageOpen.value = false
+  documentsPageOpen.value = false
+  if (!documentId.value) return
   closeDocument()
 }
 
-function toggleTheme() {
-  theme.value = theme.value === 'dark' ? 'light' : 'dark'
+function setTheme(value: ThemeToggleValue) {
+  theme.value = value
+}
+
+function handleThemeStorage(event: StorageEvent) {
+  if (event.key !== 'pi-docx-theme') return
+  if (event.newValue === 'light' || event.newValue === 'dark') {
+    theme.value = event.newValue
+  } else {
+    theme.value = 'system'
+  }
 }
 
 function closeMenu() {
@@ -891,6 +953,12 @@ onMounted(() => {
   document.addEventListener('keydown', handleGlobalKeydown)
   window.addEventListener('resize', handleWindowResize)
   window.addEventListener('blur', resetStageDrag)
+  window.addEventListener('storage', handleThemeStorage)
+  if (typeof window.matchMedia === 'function') {
+    colorSchemeMedia = window.matchMedia('(prefers-color-scheme: dark)')
+    systemPrefersDark.value = colorSchemeMedia.matches
+    colorSchemeMedia.addEventListener?.('change', handleSystemColorSchemeChange)
+  }
   if (documents.value.some((doc) => !doc.preview)) {
     void refreshList().catch(() => {})
   }
@@ -901,6 +969,8 @@ onUnmounted(() => {
   document.removeEventListener('keydown', handleGlobalKeydown)
   window.removeEventListener('resize', handleWindowResize)
   window.removeEventListener('blur', resetStageDrag)
+  window.removeEventListener('storage', handleThemeStorage)
+  colorSchemeMedia?.removeEventListener?.('change', handleSystemColorSchemeChange)
 })
 
 async function handleSendMessage() {
@@ -928,6 +998,7 @@ async function confirmDeleteDocument() {
 
 <template>
   <main
+    ref="workspaceRoot"
     class="app-layout"
     :class="{ 'has-sidebar-rail-slot': desktopOverlaySidebar }"
     @dragenter="onStageDragEnter"
@@ -990,28 +1061,44 @@ async function confirmDeleteDocument() {
               class="sidebar-brand"
               type="button"
               :tabindex="sidebarOpen ? 0 : -1"
-              aria-label="文序 · 新任务"
+              aria-label="文序 · 工作台"
               @click="goHome"
             >
-              <StudioBrand :size="21" />
+              <StudioBrand :size="24" />
               <span class="sidebar-brand-name">文序</span>
             </button>
           </div>
         </header>
 
-        <nav v-if="!documentId || !templatesPageOpen" class="sidebar-primary-nav" aria-label="工作区导航">
+        <nav v-if="!documentId || (!templatesPageOpen && !documentsPageOpen)" class="sidebar-primary-nav" aria-label="工作区导航">
           <button
             v-if="!documentId"
             class="sidebar-nav-row is-new-task"
-            :class="{ 'is-active': !templatesPageOpen }"
+            :class="{ 'is-active': !templatesPageOpen && !documentsPageOpen }"
             type="button"
-            data-tooltip="新文稿任务"
-            aria-label="新文稿任务"
+            data-tooltip="工作台"
+            aria-label="工作台"
             @click="goHome"
           >
             <span class="sidebar-nav-icon"><SquarePen :size="17" /></span>
             <span class="sidebar-nav-tail">
-              <span class="sidebar-nav-label">新文稿任务</span>
+              <span class="sidebar-nav-label">工作台</span>
+            </span>
+          </button>
+
+          <button
+            v-if="!documentId"
+            class="sidebar-nav-row"
+            :class="{ 'is-active': documentsPageOpen }"
+            type="button"
+            data-tooltip="全部文稿"
+            aria-label="全部文稿"
+            @click="handleDocumentsRailClick"
+          >
+            <span class="sidebar-nav-icon"><FolderOpen :size="17" /></span>
+            <span class="sidebar-nav-tail">
+              <span class="sidebar-nav-label">全部文稿</span>
+              <span v-if="documents.length" class="sidebar-nav-badge">{{ documents.length }}</span>
             </span>
           </button>
 
@@ -1032,7 +1119,7 @@ async function confirmDeleteDocument() {
           </button>
 
           <button
-            v-if="documentId && !templatesPageOpen"
+            v-if="documentId && !templatesPageOpen && !documentsPageOpen"
             class="sidebar-nav-row"
             :class="{ 'is-active': outlineOpen }"
             type="button"
@@ -1051,108 +1138,83 @@ async function confirmDeleteDocument() {
         <div class="sidebar-history-section" :inert="!sidebarOpen">
           <div class="sidebar-history-inner">
             <div class="sidebar-section-header">
-              <span>文稿</span>
-              <span class="sidebar-doc-count">{{ documents.length }}</span>
+              <span>最近打开</span>
+              <button
+                v-if="documents.length"
+                class="sidebar-view-all-btn"
+                type="button"
+                @click="handleDocumentsRailClick"
+              >
+                全部
+              </button>
             </div>
 
-            <label v-if="documents.length" class="sidebar-search">
-              <Search :size="13" />
-              <input
-                v-model="searchQuery"
-                type="search"
-                :tabindex="sidebarOpen ? 0 : -1"
-                placeholder="筛选文稿…"
-                aria-label="筛选文稿"
-              />
-            </label>
-
             <div class="sidebar-doc-scroll">
-              <div v-if="unreadableDocumentCount" class="sidebar-empty" role="status">
-                <p>{{ unreadableDocumentCount }} 份文稿暂不可打开，原文件未改动。</p>
-              </div>
-              <div v-if="searchQuery.trim() && !groupedSidebarDocuments.length" class="sidebar-empty" role="status">
-                <p>未找到“{{ searchQuery.trim() }}”</p>
-                <button class="button button-text" type="button" @click="searchQuery = ''">清空搜索</button>
-              </div>
-
-              <div v-else-if="!documents.length" class="sidebar-empty">
+              <div v-if="!recentSidebarDocuments.length" class="sidebar-empty">
                 <p>暂无文稿</p>
               </div>
 
-              <div v-else class="sidebar-doc-groups">
-                <section
-                  v-for="group in groupedSidebarDocuments"
-                  :key="group.label"
-                  class="sidebar-doc-group"
+              <ul v-else class="sidebar-doc-list">
+                <li
+                  v-for="doc in recentSidebarDocuments"
+                  :key="doc.id"
+                  class="sidebar-doc-item"
+                  :class="{ 'is-active': documentId === doc.id && !templatesPageOpen && !documentsPageOpen }"
                 >
-                  <h3 class="sidebar-group-label">{{ group.label }}</h3>
-                  <ul class="sidebar-doc-list">
-                    <li
-                      v-for="doc in group.items"
-                      :key="doc.id"
-                      class="sidebar-doc-item"
-                      :class="{ 'is-active': documentId === doc.id && !templatesPageOpen }"
+                  <button
+                    class="sidebar-doc-btn is-compact-recent"
+                    type="button"
+                    :disabled="documentBusy || deletingId === doc.id"
+                    :title="doc.name"
+                    @click="openSidebarDocument(doc.id)"
+                  >
+                    <span
+                      class="sidebar-doc-icon"
+                      :class="{
+                        'is-busy': documentId === doc.id && aiBusy,
+                        'is-dirty': documentId === doc.id && dirty && !aiBusy,
+                      }"
                     >
-                      <button
-                        class="sidebar-doc-btn"
-                        type="button"
-                        :disabled="documentBusy || deletingId === doc.id"
-                        :title="doc.name"
-                        @click="openSidebarDocument(doc.id)"
-                      >
-                        <span
-                          class="sidebar-doc-icon"
-                          :class="{
-                            'is-busy': documentId === doc.id && aiBusy,
-                            'is-dirty': documentId === doc.id && dirty && !aiBusy,
-                          }"
-                        >
-                          <FileText :size="14" />
-                        </span>
-                        <span class="sidebar-doc-copy">
-                          <span class="sidebar-doc-title">{{ displayDocName(doc.name) }}</span>
-                          <span class="sidebar-doc-meta">{{ formatSidebarMeta(doc) }}</span>
-                        </span>
-                      </button>
-
-                      <button
-                        class="sidebar-doc-delete"
-                        type="button"
-                        :disabled="documentBusy || Boolean(deletingId)"
-                        :aria-label="`永久删除 ${displayDocName(doc.name)}`"
-                        title="永久删除文稿"
-                        @click.stop="requestDeleteDocument(doc)"
-                      >
-                        <LoaderCircle v-if="deletingId === doc.id" :size="13" class="spin" />
-                        <Trash2 v-else :size="13" />
-                      </button>
-                    </li>
-                  </ul>
-                </section>
-              </div>
+                      <FileText :size="14" />
+                    </span>
+                    <span class="sidebar-doc-title">{{ displayDocName(doc.name) }}</span>
+                  </button>
+                </li>
+              </ul>
             </div>
           </div>
         </div>
 
         <footer class="sidebar-footer">
           <button
-            class="sidebar-nav-row is-footer-row"
+            v-if="accountSession"
+            class="sidebar-nav-row is-footer-row account-footer-row"
+            :class="{ 'is-low-balance': accountNeedsAttention }"
             type="button"
-            :data-tooltip="theme === 'light' ? '切换深色模式' : '切换浅色模式'"
-            :aria-label="theme === 'light' ? '切换深色模式' : '切换浅色模式'"
-            @click="toggleTheme"
+            :aria-label="'我的账户：' + accountSession.user.email + '，' + accountBalance"
+            :data-tooltip="accountSession.user.email + ' · ' + accountBalance"
+            @click="showDetails()"
           >
-            <span class="sidebar-nav-icon">
-              <Moon v-if="theme === 'light'" :size="17" />
-              <Sun v-else :size="17" />
+            <span class="sidebar-nav-icon account-avatar-slot">
+              <span class="account-avatar-badge" :class="{ 'is-admin': accountSession.user.role === 'admin' }" aria-hidden="true">
+                {{ accountInitial }}
+              </span>
+              <span v-if="accountNeedsAttention" class="account-status-dot" aria-hidden="true" />
             </span>
-            <span class="sidebar-nav-tail">
-              <span class="sidebar-nav-label">{{ theme === 'light' ? '深色模式' : '浅色模式' }}</span>
+            <span class="sidebar-nav-tail account-footer-tail">
+              <span class="account-footer-meta">
+                <span class="sidebar-nav-label">{{ accountSession.user.email }}</span>
+                <span class="account-footer-balance" :class="{ 'is-warn': accountNeedsAttention }">
+                  <Sparkles :size="10" aria-hidden="true" />
+                  <span>{{ accountSession.user.usage_pending ? '用量待确认' : accountBalance }}</span>
+                </span>
+              </span>
+              <ChevronsUpDown :size="13" class="account-footer-chevron" aria-hidden="true" />
             </span>
           </button>
-
           <button
             class="sidebar-nav-row is-footer-row"
+            v-else
             :class="{ 'is-unconfigured': !modelConfigured }"
             type="button"
             :data-tooltip="modelConfigured ? `模型：${modelName}` : '配置模型服务'"
@@ -1199,8 +1261,8 @@ async function confirmDeleteDocument() {
         </button>
       </div>
 
-      <!-- 移动端模板页顶部抽屉入口 -->
-      <header v-if="isMobile && templatesPageOpen" class="mobile-chrome-bar">
+      <!-- 移动端二级页面顶部抽屉入口 -->
+      <header v-if="isMobile && (templatesPageOpen || documentsPageOpen)" class="mobile-chrome-bar">
         <button
           class="icon-button-compact"
           type="button"
@@ -1211,7 +1273,7 @@ async function confirmDeleteDocument() {
         >
           <PanelLeftOpen :size="18" />
         </button>
-        <span class="mobile-chrome-title">排版模板</span>
+        <span class="mobile-chrome-title">{{ templatesPageOpen ? '排版模板' : '全部文稿' }}</span>
         <button
           v-if="documentId"
           class="button button-quiet button-compact"
@@ -1220,7 +1282,40 @@ async function confirmDeleteDocument() {
         >
           返回文稿
         </button>
+        <ThemeToggle
+          :theme="theme"
+          variant="switch"
+          size="sm"
+          :show-system="true"
+          @theme-change="setTheme"
+        />
       </header>
+
+      <!-- A0. 独立全部文稿管理页 -->
+      <DocumentsLibraryPage
+        v-if="documentsPageOpen"
+        :documents="documents"
+        :active-doc-id="documentId"
+        :ai-busy="aiBusy"
+        :document-busy="documentBusy"
+        :deleting-id="deletingId"
+        :unreadable-count="unreadableDocumentCount"
+        @open="openSidebarDocument"
+        @create="openBlankDocument"
+        @import-file="handleImportFromLibrary"
+        @delete="requestDeleteDocument"
+      >
+        <template #topbar-extra>
+          <ThemeToggle
+            v-if="!isMobile"
+            :theme="theme"
+            variant="switch"
+            size="sm"
+            :show-system="true"
+            @theme-change="setTheme"
+          />
+        </template>
+      </DocumentsLibraryPage>
 
       <!-- A. 独立排版模板页面（首次打开后 v-show 保活，切回文稿对照不丢编辑草稿） -->
       <LayoutTemplatesPage
@@ -1239,13 +1334,26 @@ async function confirmDeleteDocument() {
         @saved="handleTemplateSaved"
         @deleted="handleTemplateDeleted"
         @apply="selectLayoutTemplate"
-      />
+        @extraction-finished="syncAccount"
+      >
+        <template #topbar-extra>
+          <ThemeToggle
+            v-if="!isMobile"
+            :theme="theme"
+            variant="switch"
+            size="sm"
+            :show-system="true"
+            @theme-change="setTheme"
+          />
+        </template>
+      </LayoutTemplatesPage>
 
-      <!-- B. 纯净首页视图：居中对话起草台（历史文稿统一收纳在左侧边栏） -->
-      <section v-if="!documentId && !templatesPageOpen" class="home-stage">
+      <!-- B. 纯净工作台首页视图 -->
+      <section v-if="!documentId && !templatesPageOpen && !documentsPageOpen" class="home-stage">
 
-        <header v-if="isMobile" class="mobile-chrome-bar">
+        <header :class="isMobile ? 'mobile-chrome-bar' : 'home-top-actions'">
           <button
+            v-if="isMobile"
             class="icon-button-compact"
             type="button"
             aria-label="展开文稿列表与导航"
@@ -1255,18 +1363,31 @@ async function confirmDeleteDocument() {
           >
             <PanelLeftOpen :size="18" />
           </button>
-          <span class="mobile-chrome-brand">
-            <StudioBrand :size="19" />
+          <span v-if="isMobile" class="mobile-chrome-brand">
+            <StudioBrand :size="22" />
             <span>文序</span>
           </span>
+          <div :class="isMobile ? 'mobile-chrome-end' : 'home-chrome-controls'">
+            <StudioFeedback v-if="accountWorkspaceId" :workspace-id="accountWorkspaceId" />
+            <ThemeToggle
+              :theme="theme"
+              variant="switch"
+              size="sm"
+              :show-system="true"
+              @theme-change="setTheme"
+            />
+          </div>
         </header>
 
         <div class="home-content is-pure-center">
           <div class="home-hero-zone">
-            <div class="home-hero-heading">
-              <StudioMascot :size="isMobile ? 31 : 38" :excited="homeLaunching" />
-              <h1 class="home-hero-title">把文稿交给文序</h1>
-            </div>
+            <HomeHeroHeading
+              :is-mobile="isMobile"
+              :has-file="Boolean(homeFile)"
+              :has-reference="Boolean(homeSampleFile || homeTemplate)"
+              :dragging-slot="homeDraggingSlot"
+              :launching="homeLaunching"
+            />
 
             <form
               ref="homeComposerCardRef"
@@ -1284,9 +1405,11 @@ async function confirmDeleteDocument() {
                   :file="homeFile"
                   :error="homeFileErrors.source"
                   :disabled="homeLaunching || documentBusy"
+                  :busy="homeLaunching && Boolean(homeFile)"
                   @choose="attachHomeFile($event)"
                   @remove="homeFile = null; homeFileErrors.source = ''"
                   @invalid="invalidHomeDrop('source')"
+                  @drag-change="setHomeDraggingSlot('source', $event)"
                 >
                   <button
                     class="slot-head-link"
@@ -1302,16 +1425,18 @@ async function confirmDeleteDocument() {
                 <HomeDocumentSlot
                   v-slot:action
                   label="排版模板"
-                  action="上传样稿"
-                  hint="本机暂存，供校排和续做"
+                  action="上传参考文档"
+                  hint="或从模板库选择"
                   variant="reference"
                   :file="homeSampleFile"
                   :alternative="homeTemplate"
                   :error="homeFileErrors.reference"
                   :disabled="homeLaunching || documentBusy"
+                  :busy="homeLaunching && Boolean(homeSampleFile)"
                   @choose="attachHomeFile($event, true)"
                   @remove="homeSampleFile = null; homeTemplate = null; homeFileErrors.reference = ''"
                   @invalid="invalidHomeDrop('reference')"
+                  @drag-change="setHomeDraggingSlot('reference', $event)"
                 >
                   <div ref="homeTemplatePickerRef" class="template-picker-anchor">
                     <button
@@ -1322,7 +1447,6 @@ async function confirmDeleteDocument() {
                       :aria-expanded="homeTemplatePickerOpen"
                       @click="toggleHomeTemplatePicker"
                     >
-                      <LayoutTemplateIcon :size="16" aria-hidden="true" />
                       <span>从模板库选择</span>
                       <ChevronDown :size="12" class="picker-caret" :class="{ 'is-open': homeTemplatePickerOpen }" aria-hidden="true" />
                     </button>
@@ -1332,10 +1456,10 @@ async function confirmDeleteDocument() {
                         v-if="homeTemplatePickerOpen"
                         class="template-picker-popover is-downward"
                         role="dialog"
-                        aria-label="选择要引用的排版模板"
+                        aria-label="选择排版模板"
                       >
                         <header class="template-picker-head">
-                          <span>引用模板</span>
+                          <span>选择模板</span>
                           <button class="button button-text" type="button" @click="openTemplateManager()">
                             <span>管理模板</span>
                           </button>
@@ -1376,10 +1500,11 @@ async function confirmDeleteDocument() {
                 </HomeDocumentSlot>
               </div>
 
-              <div class="home-prompt-panel">
+              <div class="home-prompt-panel" :class="{ 'is-has-text': Boolean(homePrompt.trim()) }">
                 <div class="home-prompt-head">
-                  <MessageSquare :size="20" aria-hidden="true" />
+                  <span class="home-step-index" aria-hidden="true">03</span>
                   <label for="home-format-request" class="home-request-label">排版要求</label>
+                  <small v-if="homeSampleFile || homeTemplate" class="home-request-optional">可选</small>
                 </div>
 
                 <div class="home-prompt-body">
@@ -1389,14 +1514,21 @@ async function confirmDeleteDocument() {
                     v-model="homePrompt"
                     class="home-composer-textarea"
                     rows="3"
-                    :placeholder="homeSampleFile || homeTemplate ? '可留空' : '例如：正文用宋体小四，标题自动编号。'"
+                    :placeholder="homeSampleFile || homeTemplate ? '可补充排版要求…' : '例如：正文用宋体小四，1.5 倍行距，标题自动编号…'"
                     :readonly="homeLaunching"
                     @input="onHomeInputUpdate"
                     @keydown="onHomeComposerKeydown"
                   />
 
+                  <p v-if="!homeFile && (homePrompt.trim() || homeTemplate || homeSampleFile)" class="composer-blocked-note" role="status">
+                    请先上传待修改文档，或点击「新建空白文稿」开始。
+                  </p>
                   <div class="home-composer-bar">
-                    <span v-if="homePrompt.trim()" class="home-prompt-example">例如：正文用宋体小四，标题自动编号。</span>
+                    <span v-if="!isMobile" class="home-kbd-hint" aria-hidden="true">
+                      <kbd>Enter</kbd> {{ homeActionLabel }}
+                      <span class="home-kbd-sep">·</span>
+                      <kbd>Shift</kbd><kbd>Enter</kbd> 换行
+                    </span>
                     <button
                       class="button button-primary home-submit-btn"
                       type="submit"
@@ -1404,7 +1536,7 @@ async function confirmDeleteDocument() {
                     >
                       <AgentActivityIndicator v-if="homeLaunching" :size="14" />
                       <span>{{ homeActionLabel }}</span>
-                      <Send v-if="!homeLaunching" :size="15" aria-hidden="true" />
+                      <ArrowUp v-if="!homeLaunching" :size="14" :stroke-width="2.2" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
@@ -1414,8 +1546,8 @@ async function confirmDeleteDocument() {
         </div>
       </section>
 
-      <!-- C. 文档编辑与智能体校排工作台（切至模板页时 v-show 保活不丢编辑状态） -->
-      <section v-if="documentId" v-show="!templatesPageOpen" ref="workspaceRootRef" class="main-column">
+      <!-- C. 文档编辑与智能体校排工作台（切至模板/文稿页时 v-show 保活不丢编辑状态） -->
+      <section v-if="documentId" v-show="!templatesPageOpen && !documentsPageOpen" ref="workspaceRootRef" class="main-column">
         <header class="doc-topbar">
           <div class="doc-topbar-left">
             <button
@@ -1460,7 +1592,7 @@ async function confirmDeleteDocument() {
 
           <div class="doc-topbar-right">
             <!-- 移动端文稿 / 校排双视图快捷切换 -->
-            <div v-if="isMobile" class="mobile-pane-switch" role="tablist" aria-label="切换文稿与校排">
+            <div v-if="isMobile" class="mobile-pane-switch" role="tablist" aria-label="切换文档与对话">
               <button
                 type="button"
                 role="tab"
@@ -1477,7 +1609,7 @@ async function confirmDeleteDocument() {
                 :class="{ 'is-active': mobileDocPane === 'assistant' }"
                 @click="mobileDocPane = 'assistant'"
               >
-                <span>校排</span>
+                <span>对话</span>
                 <span v-if="aiBusy" class="mobile-pane-dot" aria-hidden="true" />
               </button>
             </div>
@@ -1553,6 +1685,14 @@ async function confirmDeleteDocument() {
                 </div>
               </Transition>
             </div>
+
+            <ThemeToggle
+              :theme="theme"
+              variant="switch"
+              size="sm"
+              :show-system="true"
+              @theme-change="setTheme"
+            />
           </div>
         </header>
 
@@ -1675,7 +1815,7 @@ async function confirmDeleteDocument() {
               @keydown="onAssistantResizerKeydown"
             />
             <header class="panel-header-integrated">
-              <h2 class="assistant-title">校排</h2>
+              <h2 class="assistant-title">对话</h2>
 
             </header>
 
@@ -1688,12 +1828,6 @@ async function confirmDeleteDocument() {
                 :has-document="Boolean(documentId)"
                 @select-preset="applyPresetPrompt"
               />
-
-              <div v-if="pendingTask && !lastTemplateTask && !aiBusy && !refreshingAfterTask" class="pending-task-banner">
-                <button type="button" class="button button-quiet button-compact" :disabled="Boolean(sendBlockedReason) || dirty" @click="resumeTask">
-                  继续处理上次未完成项
-                </button>
-              </div>
 
               <LayoutTemplateResult
                 v-if="lastTemplateTask"
@@ -1722,17 +1856,17 @@ async function confirmDeleteDocument() {
                     </Transition>
 
                     <div v-if="selectedSample" class="selection-context-chip template-ref-chip" role="status">
-                      <span class="selection-tag">本次样板</span>
+                      <span class="selection-tag">参考文档</span>
                       <span class="selection-text" :title="selectedSample.name">{{ selectedSample.name }}</span>
-                      <button type="button" class="selection-clear" aria-label="移除本次样板" @click="selectedSample = null"><X :size="11" /></button>
+                      <button type="button" class="selection-clear" aria-label="移除参考文档" @click="selectedSample = null"><X :size="11" /></button>
                     </div>
                     <Transition name="pill-fade">
                       <div v-if="selectedTemplate" class="selection-context-chip template-ref-chip" role="status">
-                        <span class="selection-tag">引用模板</span>
+                        <span class="selection-tag">模板</span>
                         <button
                           type="button"
                           class="template-ref-name-btn"
-                          :title="`点击编辑模板「${selectedTemplate.name}」`"
+                          :title="`编辑模板「${selectedTemplate.name}」`"
                           @click="openTemplateManager(selectedTemplate.id)"
                         >
                           {{ selectedTemplate.name }}
@@ -1750,11 +1884,11 @@ async function confirmDeleteDocument() {
                     :aria-describedby="!aiBusy && sendBlockedReason && documentId ? 'composer-blocked-reason' : undefined"
                     rows="2"
                     :placeholder="
-                      selectedTemplate
-                        ? '补充排版要求，或直接应用模板…'
+                      selectedTemplate || selectedSample
+                        ? '可补充排版要求…'
                         : selectionContext
-                          ? '输入针对选中内容的修改要求…'
-                          : '输入排版要求，或 @ 引用模板…'
+                          ? '修改选中的内容…'
+                          : '输入排版要求…'
                     "
                     @input="onChatInputUpdate"
                     @keydown="onComposerKeydown"
@@ -1771,7 +1905,7 @@ async function confirmDeleteDocument() {
                           :class="{ 'is-picked': Boolean(selectedTemplate) || templatePickerOpen }"
                           type="button"
                           :disabled="!documentId || aiBusy"
-                          aria-label="引用排版模板"
+                          aria-label="选择模板"
                           :aria-expanded="templatePickerOpen"
                           @click="toggleTemplatePicker"
                         >
@@ -1784,10 +1918,10 @@ async function confirmDeleteDocument() {
                             v-if="templatePickerOpen"
                             class="template-picker-popover"
                             role="dialog"
-                            aria-label="选择要引用的排版模板"
+                            aria-label="选择排版模板"
                           >
                             <header class="template-picker-head">
-                              <span>引用模板</span>
+                              <span>选择模板</span>
                               <button
                                 class="button button-text"
                                 type="button"
@@ -1832,7 +1966,7 @@ async function confirmDeleteDocument() {
                       </div>
                       <button
                         v-if="aiBusy"
-                        class="send-button stop-button"
+                        class="send-button"
                         type="button"
                         :title="pausing ? '正在暂停' : '暂停处理'"
                         :aria-label="pausing ? '正在暂停' : '暂停处理'"
@@ -1844,15 +1978,12 @@ async function confirmDeleteDocument() {
                       <button
                         v-else
                         class="send-button"
-                        :class="{ 'is-template-send': selectedTemplate || selectedSample }"
                         type="submit"
                         :disabled="(!chatInput.trim() && !selectedTemplate && !selectedSample) || Boolean(documentId && sendBlockedReason)"
-                        :title="sendBlockedReason || (selectedSample ? '按样板校排' : selectedTemplate ? '应用模板' : '发送')"
-                        :aria-label="selectedSample ? '按样板校排' : selectedTemplate ? '应用模板' : '发送'"
+                        :title="sendBlockedReason || '发送'"
+                        aria-label="发送"
                       >
-                        <span v-if="selectedSample">按样板校排</span>
-                        <span v-else-if="selectedTemplate">应用模板</span>
-                        <Send v-else :size="13" />
+                        <Send :size="13" aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -1872,7 +2003,7 @@ async function confirmDeleteDocument() {
           <strong>
             {{
               templatesPageOpen
-                ? '松开以提取样板 .docx'
+                ? '松开添加参考文档'
                 : !documentId
                   ? '松开以附加到对话'
                   : '松开以导入 .docx'

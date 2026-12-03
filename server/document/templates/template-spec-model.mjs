@@ -26,7 +26,7 @@ export async function supplementTemplateSpecification(specification, settings, m
       messages: [{ role: 'user', content: JSON.stringify(pending.map(entry => ({
         id: entry.id, text: entry.text, roles: entry.scope?.roles,
       }))), timestamp: Date.now() }],
-    }, { apiKey: settings.apiKey, maxTokens: 1600, maxRetries: 0, timeoutMs: 15000, signal: AbortSignal.timeout(16000), temperature: 0 })
+    }, { apiKey: settings.apiKey, fetch: settings.fetch, maxTokens: 1600, maxRetries: 0, timeoutMs: 15000, signal: AbortSignal.timeout(16000), temperature: 0 })
     const message = await stream.result()
     if (message.stopReason !== 'stop') return
     const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('').trim()

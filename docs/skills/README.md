@@ -14,8 +14,7 @@
 
 ## 加载方式
 
-- `docx-formatting`、`docx-validation` 为常驻公共规则。
-- 其余技能仅将名称和说明加入发现目录，通过 `load_document_skill` 按需读取正文。
+- 通用要求保留在系统指令。技能只公布名称和说明，通过 `load_document_skill` 按清单需要读取正文。
 - 全文段落排版也可按需加载 `docx-academic`；实际目标清单、未处理项及是否结案以服务端当前稿核验为准。
 - `inspect_document` 结合用户任务、标题和对象结构提供线索；前 160 段的零散命中只作弱提示。
 - 用户当前任务决定是否需要对象技能；“论文”不意味着自动要求封面、目录、参考文献全部重做。
@@ -37,7 +36,7 @@
 
 ## 工具与能力边界
 
-`inspect_document` 默认返回至多 40 项，单次最多请求 80 项，同时受 48,000 字节响应预算限制。按 `pagination.nextOffset` 或 `remainingIndices` 续读。`summary` 只给统计；`detailsOmitted`、`omittedDetails` 指示明细未全部返回。大表用 `tables` 定位，再用 `tableRows` / `tableCells` 加 `tableIndex` 查询。
+`inspect_document` 不传参数只返回概况。选择视图后默认每页至多 40 项，单次最多请求 80 项，同时受 48,000 字节响应预算限制。按 `pagination.nextOffset` 或 `remainingIndices` 续读。`summary` 只给统计；`detailsOmitted`、`omittedDetails` 指示明细未全部返回。大表用 `tables` 定位，再用 `tableRows` / `tableCells` 加 `tableIndex` 查询。
 
 `cells` 视图的 `paragraphIndices` 可用于现有格式工具；单元格编号不能当段落编号。图片段落提供 `inlinePictureCount`，可用其段落索引设置水平对齐。浮动图位置不等于段落对齐。题注工具使用单独的顶层索引空间。
 

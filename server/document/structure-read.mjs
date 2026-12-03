@@ -1,6 +1,6 @@
 import { sectionNodes } from './sections/nodes.mjs'
 import {inspectFooters} from './sections/footer-inspection.mjs'
-import {isCaptionLabel} from './objects/caption-label.mjs'
+import {isCaptionLabel, isNumberedFigureCaption} from './objects/caption-label.mjs'
 import {readOoxmlDocument, paragraphNodes} from './ooxml-reader.mjs'
 import { unpack, xml, W, A, M, V, digest } from './package.mjs'
 import { paginationKeys } from '../../shared/ooxml-format-properties.mjs'
@@ -49,7 +49,7 @@ export function readStructure(bytes) {
   }
   const paragraphs = sdkParagraphs.map((p, index) => ({ index, address: `body/${index}`, tableNestingLevel: p.tableNestingLevel,
     text: p.text.slice(0, 1000), textTruncated: p.text.length > 1000, style: p.styleId, styleName:p.styleName,
-    role: paragraphRole(p), inlinePictureCount: p.inlinePictures.length,
+    role: paragraphRole(p), inlinePictureCount: p.inlinePictures.length, hasLayoutObject: p.hasLayoutObject, hasDisplayEquation: p.hasDisplayEquation,
     cell: p.parentTableCell ? { id: cellIds.get(p.parentTableCell.tc), rowIndex: p.parentTableCell.rowIndex, cellIndex: p.parentTableCell.cellIndex } : undefined,
     leadingWhitespace: { tabs: (p.text.match(/^\t+/)?.[0] || '').length, prefix: p.text.match(/^[\t \u3000]+/)?.[0] || '' },
     indentWarning: p.text.startsWith('\t') && (p.firstLineIndent !== 0 || p.firstLineIndentChars || p.leftIndent !== 0)
@@ -68,7 +68,7 @@ export function readStructure(bytes) {
     pagination: Object.fromEntries([...paginationKeys].map(key => [key, p.effectivePPr?.[key] ? ![false,'false',0,'0','off'].includes(p.effectivePPr[key].val) : null])),
     paragraph: p.format }))
   const captionFields = captionFieldDetails(mainDocument)
-  const captions = paragraphs.filter(p => p.style === 'Caption' || isCaptionLabel(p.text)).map(p=>({index:p.index,kind:/^\s*图/u.test(p.text)?'figure':/^\s*表/u.test(p.text)?'table':'unknown',text:p.text,style:p.style,
+  const captions = paragraphs.filter(p => p.style === 'Caption' || isCaptionLabel(p.text)).map(p=>({index:p.index,kind:/^\s*图/u.test(p.text)||isNumberedFigureCaption(p.text)?'figure':/^\s*表/u.test(p.text)?'table':'unknown',text:p.text,style:p.style,
     ...(captionFields.length===paragraphs.length?captionFields[p.index]:{numbering:'manual-or-unverified',sequenceIdentifiers:[]}),
     associationVerified:false}))
   const elements = (node, name) => Array.from(node?.getElementsByTagNameNS(W, name) || [])
@@ -141,7 +141,7 @@ export function readStructure(bytes) {
       fields: elements(documentBody, 'fldSimple').length + elements(documentBody, 'instrText').length,
       footnotes: count(W, 'footnote', /^word\/footnotes\.xml$/), endnotes: count(W, 'endnote', /^word\/endnotes\.xml$/),
       headerFooterParts: pagePartCount, headerFooterReferences: relationshipIds('headerReference') + relationshipIds('footerReference') },
-    captions, captionTargets, tocs: body.tocs, limitations: ['font.name 是西文字体；eastAsiaDirect/eastAsiaThemes 是各文本运行的中文直接字体/主题引用，null 表示未直接指定，需继承样式或默认值，不能据此推断最终中文字体', '标题仅依据 Word 样式和大纲级别识别，不自动猜测无样式标题', '原生目录更新标题及链接。Studio 导出时可按自身分页重算可定位的主目录页码。复杂页脚和题注对象需单独核对。'] }
+    captions, captionTargets, tocs: body.tocs, limitations: ['font.name 是西文字体；eastAsiaDirect/eastAsiaThemes 是各文本运行的中文直接字体/主题引用，null 表示未直接指定，需继承样式或默认值，不能据此推断最终中文字体', '标题仅依据 Word 样式和大纲级别识别，不自动猜测无样式标题', '原生目录结构包括标题及链接。复杂页脚和题注对象需单独核对。'] }
   return { data, sdkParagraphs, mainDocument }
 }
 

@@ -4,6 +4,7 @@ export type ActivityStep = { revision: number; summary: string; time: string }
 export type ActiveTask = { id: string; summary: string; state: string; steps: ActivityStep[] }
 
 export type Validation = {
+  nativeTocPageCache?: { entries: number; source: 'studio-preview' }
   operationReceipt?: {
     inputRevision: number
     kind: string
@@ -59,8 +60,20 @@ export type ChatStep = {
   id: string
   label: string
   state: string
-  category?: 'tool' | 'plan' | 'checklist' | 'save'
+  category?: 'checklist'
   detail?: string
+}
+
+export type AgentActivity = {
+  id: string
+  kind: 'tool' | 'skill' | 'reasoning'
+  contentIndex?: number
+  label: string
+  detail?: string
+  tag?: string
+  input?: string
+  output?: string
+  state: 'running' | 'complete' | 'error' | 'cancelled'
 }
 
 export type ChatLine = {
@@ -68,6 +81,8 @@ export type ChatLine = {
   text: string
   template?: TemplateLabel
   status?: string
+  updates?: string[]
+  activities?: AgentActivity[]
   steps?: ChatStep[]
   savedChanges?: boolean
   taskNote?: string

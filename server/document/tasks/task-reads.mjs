@@ -2,7 +2,13 @@ import {createHash} from 'node:crypto'
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const defaults = { view:'paragraphs', offset:0, limit:40 }
 export function inspectionRequest(args={}) {
-  const {view,offset,limit,indices,tableIndex,detail}={...defaults,...args}
+  const {offset,limit,indices,tableIndex,detail,query}={...defaults,...args}
+  const view = args.view ?? (query !== undefined || indices || args.offset !== undefined || args.limit !== undefined || detail || tableIndex !== undefined
+    ? defaults.view : 'summary')
+  if(query!==undefined) {
+    if(view!=='paragraphs'||indices||tableIndex!==undefined) throw new Error('关键词只能用于段落视图，不能和索引或表格参数同时使用')
+    return {view,offset,limit,detail:detail??'structure',query:query.trim()}
+  }
   if(view==='summary') return {view,detail:detail??'structure'}
   if(indices) return {view,detail:detail??'formatting',indices:[...new Set(indices)],tableIndex}
   return {view,offset,limit,detail:detail??'structure',tableIndex}

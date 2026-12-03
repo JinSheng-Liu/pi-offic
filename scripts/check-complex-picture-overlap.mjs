@@ -9,9 +9,9 @@ import {visualFixture} from '../test/helpers/visual-fixture.mjs'
 import {canonical,digest,unpack,xml} from '../server/document/package.mjs'
 import {WP} from '../server/document/objects/object-flow.mjs'
 
-const root=await mkdtemp(join(process.env.PI_SCRATCH_DIR||tmpdir(),'complex-picture-'))
+const root=await mkdtemp(join(process.env.QA_SCRATCH_DIR||tmpdir(),'complex-picture-'))
 const assets=resolve(process.argv[2]||'dist')
-Object.assign(process.env,{PI_DOCX_DATA_DIR:root,OPENAI_API_KEY:''})
+Object.assign(process.env,{DOCX_DATA_DIR:root,MODEL_API_KEY:''})
 const type='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 let app,browser
 try {
@@ -24,8 +24,8 @@ try {
   assert.equal(uploaded.status,201)
   const {id}=await uploaded.json(),url=base+'/api/documents/'+id
   let bytes=original
-  const {chromium}=await import(process.env.PI_PLAYWRIGHT_CORE||'playwright-core')
-  browser=await chromium.launch({executablePath:process.env.PI_CHROME,headless:true})
+  const {chromium}=await import(process.env.PLAYWRIGHT_CORE_PATH||'playwright-core')
+  browser=await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true})
   const page=await browser.newPage({viewport:{width:1440,height:1240},serviceWorkers:'block'})
   await page.route('**/*',route=>{
     const target=route.request().url()

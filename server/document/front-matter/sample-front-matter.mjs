@@ -1,11 +1,11 @@
 import { problem, unpack, W, xml } from '../package.mjs'
 import { textOf } from '../ooxml-reader.mjs'
-import { statementRole } from './front-matter-roles.mjs'
+import { isFrontPanelHeading, statementRole } from './front-matter-roles.mjs'
 import { referenceRegion, restoreReferenceCover, standalonePageBreak } from './reference-cover.mjs'
 import { sampleCoverBoundary } from './cover-pagination.mjs'
 import { applySampleFooterTotals } from '../sections/sample-footer.mjs'
 
-const allRegions = ['cover', 'declaration', 'authorization']
+const allRegions = ['cover', 'declaration', 'authorization', 'panelHeading']
 const nodes = (node, name) => [...node.getElementsByTagNameNS(W, name)]
 const children = node => [...node.childNodes].filter(child => child.nodeType === 1)
 const child = (node, name) => children(node).find(element => element.namespaceURI === W && element.localName === name)
@@ -38,7 +38,7 @@ function significant(blocks) {
 
 const month = /^(?:January|February|March|April|May|June|July|August|September|October|November|December)[\d*,]+$/iu
 function corresponding(a,b) {
-  if (a === b) return true
+  if (a === b || isFrontPanelHeading(a) && isFrontPanelHeading(b)) return true
   const role = statementRole(a)
   if (role && role === statementRole(b)) return true
   if (/^[\d*]+年[\d*]+月[\d*]+日$/u.test(a) && /^[\d*]+年[\d*]+月[\d*]+日$/u.test(b)) return true
@@ -334,7 +334,7 @@ export function applySampleFrontMatter(bytes, reference, signal, {preserveCover=
       continue
     }
     if (region !== 'cover' && !target.has(region)) {
-      results.push({region,state:'pending',reason:'文稿缺少可定位的对应前置页。'})
+      results.push({region,state:'pending',reason:region === 'panelHeading' ? '文稿缺少唯一且与表格相邻的前置名单标题。' : '文稿缺少可定位的对应前置页。'})
       continue
     }
     try {

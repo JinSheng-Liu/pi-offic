@@ -1,6 +1,6 @@
 import {zipSync} from 'fflate'
 import {encodeXml} from '../word-parts.mjs'
-import {statementRole} from './front-matter-roles.mjs'
+import {isFrontPanelHeading,statementRole} from './front-matter-roles.mjs'
 import {posix} from 'node:path'
 import {unpack,xml,W,canonical,digest,problem} from '../package.mjs'
 import {child,children} from '../ooxml-reader.mjs'
@@ -34,6 +34,18 @@ export function referenceRegion(doc,region='cover',{includePageBoundary=false} =
   const body=elements(doc,'body')[0]
   const blocks=Array.from(body.childNodes).filter(n=>n.nodeType===1)
   const end=blocks.findIndex(sectionBreak)
+  if (region === 'panelHeading') {
+    const limit = blocks.findIndex(node => node.localName === 'p' && /^(?:摘要|Abstract|目录|TableofContents)$/iu.test(normalized([node])))
+    if (limit < 0 || limit > 160) throw problem('名单标题缺少前置页边界', 422)
+    const candidates = blocks.slice(0,limit).flatMap((node,index) =>
+      node.localName === 'p' && isFrontPanelHeading(normalized([node])) ? [index] : [])
+    if (candidates.length !== 1) throw problem('名单标题缺失或重复，无法确定范围', 422)
+    const index = candidates[0]
+    const next = blocks.slice(index+1,limit).find(node => node.localName !== 'p' || sectionBreak(node) || normalized([node]) ||
+      ['drawing','pict','object','fldSimple','fldChar','instrText','br'].some(name => elements(node,name).length))
+    if (sectionBreak(blocks[index]) || next?.localName !== 'tbl') throw problem('名单标题未对应到唯一前置表格', 422)
+    return {body,blocks:[blocks[index]]}
+  }
   if(['authorization','declaration'].includes(region)){
     const titles=blocks.slice(0,160).flatMap((node,index)=>statementKind(node)===region?[index]:[])
     if(titles.length!==1)throw problem('前置页标题缺失或重复，无法确定范围',422)
@@ -56,7 +68,7 @@ export function referenceRegion(doc,region='cover',{includePageBoundary=false} =
 // Restore an explicitly supplied reference, never copy names or dates into a
 // different document. Dependencies must already exist identically in the target.
 export function restoreReferenceCover(bytes,reference,signal,region='cover', mapBlocks){
-  if(!['cover','authorization','declaration'].includes(region))throw problem('不支持的参考区域',422)
+  if(!['cover','authorization','declaration'].includes(region) && !(region === 'panelHeading' && mapBlocks))throw problem('不支持的参考区域',422)
   signal?.throwIfAborted()
   const parts=unpack(bytes),refParts=unpack(reference),doc=xml(parts['word/document.xml']),refDoc=xml(refParts['word/document.xml'])
   const options = {includePageBoundary:Boolean(mapBlocks)}

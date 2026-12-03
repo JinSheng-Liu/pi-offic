@@ -9,7 +9,7 @@ const root = await mkdtemp(join(tmpdir(), 'studio-sidebar-'))
 let app, browser
 
 try {
-  process.env.PI_DOCX_DATA_DIR = root
+  process.env.DOCX_DATA_DIR = root
   const { createApiMiddleware } = await import('../server/api.mjs')
   app = createServer(createApiMiddleware({ staticRoot: resolve(process.argv[2] || 'dist') }))
   app.listen(0, '127.0.0.1')
@@ -19,9 +19,9 @@ try {
   const create = await fetch(`${origin}/api/documents?name=${encodeURIComponent(savedName)}`, { method: 'POST' })
   assert.equal(create.status, 201)
 
-  const { chromium } = await import(process.env.PI_PLAYWRIGHT_CORE || 'playwright-core')
+  const { chromium } = await import(process.env.PLAYWRIGHT_CORE_PATH || 'playwright-core')
   browser = await chromium.launch({
-    executablePath: process.env.PI_CHROME,
+    executablePath: process.env.CHROME_PATH,
     headless: true,
     args: ['--disable-background-networking'],
   })
@@ -38,7 +38,7 @@ try {
 
   async function checkDocumentSidebar(page) {
     const sidebar = page.locator('#studio-sidebar')
-    for (const name of ['新文稿任务', '管理排版模板', '文序 · 新任务']) {
+    for (const name of ['新任务', '管理排版模板', '文序 · 新任务']) {
       assert.equal(await sidebar.getByRole('button', { name, exact: true }).count(), 0)
     }
     const navigation = sidebar.getByRole('navigation', { name: '工作区导航' })
@@ -52,7 +52,7 @@ try {
   const expand = desktop.getByRole('button', { name: '展开文稿列表', exact: true })
   const collapse = desktop.getByRole('button', { name: '收起侧边栏', exact: true })
   const backdrop = desktop.locator('.sidebar-backdrop')
-  await desktop.getByRole('button', { name: '新文稿任务' }).waitFor()
+  await desktop.getByRole('button', { name: '新任务' }).waitFor()
   await desktop.getByRole('button', { name: '管理排版模板' }).waitFor()
   await collapse.click()
   await desktop.getByRole('button', { name: '新建空白文稿', exact: true }).click()
@@ -65,14 +65,14 @@ try {
   const wasExpanded = await outline.getAttribute('aria-expanded')
   await outline.click()
   assert.equal(await outline.getAttribute('aria-expanded'), wasExpanded === 'true' ? 'false' : 'true')
-  await desktop.getByRole('button', { name: '引用排版模板' }).click()
+  await desktop.getByRole('button', { name: '选择模板' }).click()
   await desktop.getByRole('button', { name: '管理模板', exact: true }).click()
   await desktop.getByRole('button', { name: '返回文稿', exact: true }).click()
   assert.equal(await collapse.count(), 0, '从模板库返回文稿时，左侧抽屉应保持收起')
   await backdrop.waitFor({ state: 'hidden' })
   await desktop.getByRole('button', { name: '返回', exact: true }).click()
   assert.equal(await expand.count(), 1, '返回首页应保留桌面侧栏收起偏好')
-  await desktop.getByRole('button', { name: '新文稿任务' }).waitFor()
+  await desktop.getByRole('button', { name: '新任务' }).waitFor()
   await desktop.getByRole('button', { name: '管理排版模板' }).waitFor()
   await expand.click()
   await desktop.locator('.sidebar-doc-btn').filter({ hasText: '侧栏回归合成文稿' }).click()

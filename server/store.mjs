@@ -9,6 +9,7 @@ import { createBlankDocument } from './document/blank.mjs'
 import { digest, problem, inspect } from './engine.mjs'
 import { compareManualSave, withPackageCache } from './document/package.mjs'
 import { qualityReport } from './document/quality-report.mjs'
+import { writeNativeTocPageCache } from './document/directory/toc-cache.mjs'
 import { buildDocumentPreview } from './document/preview.mjs'
 import { preservesTaskIndices, taskLifecycleState } from './task-lifecycle.mjs'
 import { atomicWrite, publishWorkingFile, readWorkingFile, recoverWorkingCommit, workingFile, workingSchema } from './document/working-file.mjs'
@@ -174,6 +175,45 @@ export class DocumentStore {
     } finally { this.locks.delete(id) }
   }
 
+  async stageDocument(id, revision, summary, signal, operation) {
+    return this.exclusive(id, revision, async original => {
+      this.assertWritable(original)
+      let meta = original
+      let bytes = await this.bytes(id, revision)
+      const applyToCurrent = async (documentId, expected, run) => {
+        if (documentId !== id || (expected !== undefined && expected !== meta.revision)) throw conflict()
+        return run(meta)
+      }
+      // 中间修订只用于刷新段落坐标，外部读者始终只能读到已保存稿。
+      const draft = {
+        taskContext: this.taskContext,
+        metadata: documentId => applyToCurrent(documentId, undefined, value => value),
+        bytes: (documentId, expected) => applyToCurrent(documentId, expected, () => bytes),
+        exclusive: applyToCurrent,
+        assertWritable: this.assertWritable.bind(this),
+        withStep: (_label, run) => run(),
+        sampleSource: hash => this.sampleSource(hash),
+        commit: async (previous, nextBytes, _summary, validation) => {
+          if (previous !== meta) throw conflict()
+          bytes = nextBytes
+          meta = {...meta, revision: meta.revision + 1, current: {hash: digest(bytes), validation}}
+          return meta
+        },
+      }
+      draft.workflow = new DocumentWorkflow(draft)
+      draft.apply = (documentId, expected, operations, stageSignal) =>
+        draft.workflow.execute(documentId, expected, {kind:'format', operations}, stageSignal)
+      const result = await operation(draft)
+      signal?.throwIfAborted()
+      if (meta.current.hash === original.current.hash) return {result, revision}
+      const validation = {...meta.current.validation}
+      // 多步套版可能重排结构，最后一步的回执无法代表整批坐标映射。
+      if (meta.revision > revision + 1) delete validation.operationReceipt
+      const saved = await this.commit(original, bytes, summary, validation, this.taskContext.getStore())
+      return {result, revision:saved.revision}
+    })
+  }
+
   async beginTask(id, revision, task, resume = false) {
     return this.exclusive(id, revision, async meta => {
       if (resume && meta.activeTask?.id !== task.id) throw problem('找不到可继续的任务', 409)
@@ -249,6 +289,18 @@ export class DocumentStore {
       catch { /* A disconnected observer cannot roll back a commit. */ }
     }
     return next
+  }
+
+  async saveTocPages(id, revision, pages) {
+    return this.exclusive(id, revision, async meta => {
+      if (meta.activeTask) throw unfinished()
+      const source = await this.bytes(id, revision)
+      const {bytes, affected} = writeNativeTocPageCache(source, pages)
+      if (!affected) return meta
+      const validation = {...meta.current.validation, nativeTocPageCache:{entries:pages.length, source:'studio-preview'}}
+      const preview = meta.preview ? {...meta.preview, revision:revision+1} : undefined
+      return this.commit(meta, bytes, '保存目录页码', validation, undefined, preview)
+    })
   }
 
   async save(id, revision, bytes) {

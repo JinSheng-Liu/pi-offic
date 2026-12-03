@@ -4,8 +4,8 @@ import {join} from 'node:path'
 import {createServer} from 'node:http'
 const source = process.argv[2]
 if (!source) throw new Error('请提供脱敏 DOCX 路径；此诊断会请求已配置的模型服务')
-const endpoint = new URL(process.env.PI_API_BASE_URL || 'https://api.openai.com/v1')
-const temp=await mkdtemp(join(tmpdir(),'pi-connection-'));process.env.PI_DOCX_DATA_DIR=temp
+const endpoint = new URL(process.env.MODEL_BASE_URL || 'https://api.openai.com/v1')
+const temp=await mkdtemp(join(tmpdir(),'pi-connection-'));process.env.DOCX_DATA_DIR=temp
 const nativeFetch=globalThis.fetch;const traces=[];let lastRequest;let sequence=0
 globalThis.fetch=async(input,init)=>{
  const url=typeof input==='string'?input:input instanceof URL?input.href:input.url

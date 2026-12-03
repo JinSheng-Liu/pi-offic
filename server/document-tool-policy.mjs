@@ -1,4 +1,6 @@
 import {problem} from './document/package.mjs'
+import {inspectionRequest} from './document/tasks/task-reads.mjs'
+import {tocPageNumbersId} from './task-lifecycle.mjs'
 import {assertLocalOperations, assertOrdinaryOperations, locksOrdinaryScope, normalizeDocumentTerms, requestAllows, requestsMergedHeaderFill, requestsSectionPageNumbers, requestsTocRefresh, singleDocumentOperation} from './document/tasks/task-intent.mjs'
 import {assertParagraphScope} from './document/tasks/paragraph-scope.mjs'
 import {authorizesSectionSplit} from './document/sections/section-split.mjs'
@@ -11,11 +13,11 @@ import {findTabularSources, tabularGroupOrdinal} from './document/tables/tabular
 export const documentReadTools = ['inspect_document','read_task_request','read_task_report']
 export const templateTools = ['inspect_document','analyze_formatting','apply_layout_template','read_task_report','read_task_request']
 export const fullFormatTools = ['inspect_document','read_task_request','read_task_report','load_document_skill','apply_full_format']
-export const localTools = ['inspect_document','apply_local_format','read_task_request','read_task_report']
+export const localTools = ['inspect_document','read_task_request','read_task_report']
 
 export function ordinaryToolNames(text, reference) {
   const single = singleDocumentOperation(text)
-  if (single) return [...documentReadTools,single]
+  if (single) return [...documentReadTools,'update_task_checklist',single]
   const names = ['inspect_document','apply_formatting','verify_formatting','read_task_request','read_task_report','load_document_skill','update_task_checklist']
   const groups = [
     [/页眉|页脚|首页不同|奇偶页/u,'set_header_footer'], [/页码|续编/u,'set_section_page_numbers'],
@@ -67,6 +69,16 @@ function checkStructurePermission(request, name, args, ops) {
 }
 
 const referenceRegions = {restore_reference_cover:'cover',restore_reference_declaration:'declaration',restore_reference_authorization:'authorization'}
+
+// 清单可以由宿主直接提供，普通任务也可以按用户原文登记。
+export function assertTaskPlanned(task, name, args) {
+  if (task?.intent.mode !== 'ordinary' || !task.checklist.requiresPlan || task.readOnly || task.resumeReadOnly) return
+  if (task.checklist.items.some(item => item.id !== tocPageNumbersId) ||
+      ['set_section_page_numbers','update_native_toc'].includes(name) && task.checklist.items.some(item => item.host)) return
+  if (['update_task_checklist','read_task_request','read_task_report'].includes(name)) return
+  if (name === 'inspect_document' && inspectionRequest(args).view === 'summary') return
+  throw problem('请先根据用户原文登记本次排版清单，再读取明细、加载技能或执行修改。', 422)
+}
 
 export async function authorizeDocumentTool({store,id,task,readInspection}, name, args) {
   if (task?.allowedTools && !task.allowedTools.has(name)) throw problem('本阶段没有开放该文档工具。',422)

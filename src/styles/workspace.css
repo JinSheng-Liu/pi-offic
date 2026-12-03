@@ -1,26 +1,26 @@
 /* 文稿工具栏、编辑器、目录、校排面板和状态。 */
 .doc-back-btn {
-  color: var(--studio-text);
-  font-weight: 600;
-  padding: 0 10px;
+  color: var(--studio-muted);
+  font-weight: 500;
+  padding: 0 9px;
 }
 
 .doc-name-pill {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 13.5px;
+  font-weight: 500;
   max-width: 300px;
 }
 
 .doc-topbar {
-  height: 52px;
-  flex: 0 0 52px;
+  height: 48px;
+  flex: 0 0 48px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 18px;
+  padding: 0 16px;
   gap: 12px;
   background: var(--studio-surface);
   border-bottom: 1px solid var(--studio-border);
@@ -172,8 +172,8 @@
 }
 
 .outline-pane-header {
-  height: 46px;
-  flex: 0 0 46px;
+  height: 42px;
+  flex: 0 0 42px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -182,8 +182,9 @@
 }
 
 .outline-pane-header span {
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--studio-muted);
 }
 
 #document-navigation {
@@ -366,6 +367,8 @@
 
 /* Right Assistant Panel */
 .assistant-panel {
+  --agent-gutter: 14px;
+  --agent-radius: 12px;
   position: relative;
   min-width: 0;
   min-height: 0;
@@ -455,8 +458,8 @@
 }
 
 .panel-header-integrated {
-  height: 46px;
-  flex: 0 0 46px;
+  height: 42px;
+  flex: 0 0 42px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -466,9 +469,9 @@
 
 .assistant-title {
   margin: 0;
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--studio-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--studio-muted);
 }
 
 .assistant-tab-body {
@@ -481,7 +484,7 @@
 
 /* Composer */
 .agent-composer {
-  padding: 12px 14px 14px;
+  padding: 12px var(--agent-gutter) var(--agent-gutter);
   border-top: 1px solid var(--studio-border);
   flex-shrink: 0;
 }
@@ -531,20 +534,21 @@
 }
 
 .composer-inner {
-  background: var(--studio-surface);
+  background: var(--studio-elevated-pill);
   border: 1px solid var(--studio-control-border);
   border-radius: 11px;
-  padding: 10px 12px;
+  padding: 11px 13px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  box-shadow: var(--studio-card-shadow);
   transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .composer-inner:focus-within {
-  background: var(--studio-surface);
+  background: var(--studio-elevated-pill);
   border-color: var(--studio-border-strong);
-  box-shadow: 0 0 0 2px var(--studio-subtle);
+  box-shadow: var(--studio-shadow);
 }
 
 .composer-context {
@@ -557,7 +561,11 @@
   max-width: 100%;
   width: fit-content;
   margin-bottom: 0;
+  border: 1px solid var(--studio-border);
+  background: var(--studio-subtle);
 }
+
+.composer-context .selection-tag { color: var(--studio-text); font-weight: 600; }
 
 .composer-inner textarea {
   width: 100%;
@@ -777,40 +785,21 @@
   height: 29px;
   border-radius: 8px;
   border: 0;
-  background: var(--studio-accent);
-  color: var(--studio-on-accent);
+  background: var(--studio-rail-active-bg);
+  color: var(--studio-rail-active-fg);
   display: grid;
   place-items: center;
   transition: background 0.15s ease;
 }
 
-.send-button.is-template-send {
-  width: auto;
-  height: 29px;
-  border-radius: 8px;
-  padding: 0 11px;
-  white-space: nowrap;
-  font-size: 12px;
-  font-weight: 600;
-}
-
 .send-button:hover:not(:disabled) {
-  background: var(--studio-accent-hover);
+  background: var(--studio-rail-active-hover);
 }
 
 .send-button:active:not(:disabled) {
   transform: translateY(0.5px);
 }
 
-.send-button.stop-button {
-  background: var(--studio-rail-active-bg);
-  color: var(--studio-rail-active-fg);
-}
-
-.send-button.stop-button:hover:not(:disabled) {
-  background: var(--studio-rail-active-hover);
-  color: var(--studio-rail-active-fg);
-}
 
 /* ==========================================================================
    Non-Invasive Proofing Viewport Overlay (Zero Editor DOM Mutation)
@@ -848,25 +837,6 @@
 /* ==========================================================================
    Task & Review Panels
    ========================================================================== */
-.pending-task-banner {
-  flex-shrink: 0;
-  margin: 0 14px 8px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--studio-accent-soft);
-  border: 1px solid rgba(200, 35, 44, 0.18);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.pending-task-banner p {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--studio-text);
-}
-
 .pending-task-actions {
   display: flex;
   flex-wrap: wrap;

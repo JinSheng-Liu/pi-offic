@@ -2,11 +2,12 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import {
   ArrowLeft,
-  ArrowRight,
+  ArrowUpRight,
   Check,
   ChevronRight,
   Copy,
   FileInput,
+  FileText,
   LoaderCircle,
   Plus,
   Search,
@@ -17,7 +18,7 @@ import TemplateRuleFields from './TemplateRuleFields.vue'
 import TemplateStructureFields from './TemplateStructureFields.vue'
 import TemplatePaperPreview from './TemplatePaperPreview.vue'
 import WorkspaceDialog from './WorkspaceDialog.vue'
-import { api } from '../lib/api'
+import { useWorkspaceRequests } from '../composables/useWorkspaceRequests'
 import { isFontOnlyTemplateRule, structureRuleIds, templateRuleLabels, textRuleIds } from '../layoutTemplates'
 import { mergeExtractedRules } from '../lib/template-rule-merge'
 import { blankMargins, buildTemplateRules, makeGroups, millimeters } from '../lib/template-editor-rules'
@@ -32,12 +33,12 @@ import type {
   TextTemplateRule,
 } from '../layoutTemplates'
 import {
-  CORE_TEXT_ROLES,
-  EXTRA_TEXT_ROLES,
   TEMPLATE_STARTER_PRESETS,
+  formatShortSize,
   summarizeTemplateHuman,
 } from '../lib/template-presets'
 
+const { api } = useWorkspaceRequests()
 const props = defineProps<{
   templates: LayoutTemplate[]
   loading?: boolean
@@ -58,11 +59,176 @@ const emit = defineEmits<{
 
 const id = useId()
 const view = ref<'gallery' | 'editor'>('gallery')
-const mobileEditorTab = ref<'inspector' | 'preview'>('inspector')
+const mobileEditorTab = ref<'directory' | 'inspector' | 'preview'>('inspector')
 const searchQuery = ref('')
+const extractDragOver = ref(false)
+const dirFilter = ref<'all' | 'configured'>('all')
+const dirListRef = ref<HTMLElement | null>(null)
+const inspectorScrollRef = ref<HTMLElement | null>(null)
 
 type InspectorTarget = TemplateRuleId | 'automation'
 const activeTarget = ref<InspectorTarget>('body')
+const lastTextRole = ref<TextRuleId>('body')
+
+type FormatCategory = {
+  id: string
+  label: string
+  items: { id: InspectorTarget; label: string }[]
+}
+
+const FORMAT_CATEGORIES: FormatCategory[] = [
+  {
+    id: 'layout',
+    label: '页面与结构',
+    items: [
+      { id: 'page', label: '页面设置' },
+      { id: 'automation', label: '编号、目录与表格' },
+    ],
+  },
+  {
+    id: 'core',
+    label: '正文与标题',
+    items: [
+      { id: 'title', label: templateRuleLabels.title },
+      { id: 'subtitle', label: templateRuleLabels.subtitle },
+      { id: 'englishTitle', label: templateRuleLabels.englishTitle },
+      { id: 'body', label: templateRuleLabels.body },
+      { id: 'heading1', label: templateRuleLabels.heading1 },
+      { id: 'heading2', label: templateRuleLabels.heading2 },
+      { id: 'heading3', label: templateRuleLabels.heading3 },
+      { id: 'heading4', label: templateRuleLabels.heading4 },
+    ],
+  },
+  {
+    id: 'abstract',
+    label: '摘要与关键词',
+    items: [
+      { id: 'abstract', label: templateRuleLabels.abstract },
+      { id: 'chineseAbstractHeading', label: templateRuleLabels.chineseAbstractHeading },
+      { id: 'chineseAbstract', label: templateRuleLabels.chineseAbstract },
+      { id: 'englishAbstractHeading', label: templateRuleLabels.englishAbstractHeading },
+      { id: 'englishAbstract', label: templateRuleLabels.englishAbstract },
+      { id: 'chineseKeywordLabel', label: templateRuleLabels.chineseKeywordLabel },
+      { id: 'chineseKeywords', label: templateRuleLabels.chineseKeywords },
+      { id: 'englishKeywordLabel', label: templateRuleLabels.englishKeywordLabel },
+      { id: 'englishKeywords', label: templateRuleLabels.englishKeywords },
+    ],
+  },
+  {
+    id: 'figures',
+    label: '图表与表格',
+    items: [
+      { id: 'figureCaption', label: templateRuleLabels.figureCaption },
+      { id: 'tableCaption', label: templateRuleLabels.tableCaption },
+      { id: 'tableText', label: templateRuleLabels.tableText },
+    ],
+  },
+  {
+    id: 'backmatter',
+    label: '目录与文后',
+    items: [
+      { id: 'contentsHeading', label: templateRuleLabels.contentsHeading },
+      { id: 'figureListHeading', label: templateRuleLabels.figureListHeading },
+      { id: 'tableListHeading', label: templateRuleLabels.tableListHeading },
+      { id: 'referencesHeading', label: templateRuleLabels.referencesHeading },
+      { id: 'references', label: templateRuleLabels.references },
+      { id: 'acknowledgmentsHeading', label: templateRuleLabels.acknowledgmentsHeading },
+      { id: 'appendixHeading', label: templateRuleLabels.appendixHeading },
+      { id: 'researchRecordHeading', label: templateRuleLabels.researchRecordHeading },
+    ],
+  },
+]
+
+const totalFormatCount = FORMAT_CATEGORIES.reduce((sum, cat) => sum + cat.items.length, 0)
+
+const activeTextRole = computed<TextRuleId>(() =>
+  textRuleIds.includes(activeTarget.value as TextRuleId)
+    ? (activeTarget.value as TextRuleId)
+    : lastTextRole.value,
+)
+
+const isTextTarget = computed(() => textRuleIds.includes(activeTarget.value as TextRuleId))
+
+const activeTargetMeta = computed(() => {
+  for (const cat of FORMAT_CATEGORIES) {
+    const found = cat.items.find((item) => item.id === activeTarget.value)
+    if (found) return { category: cat.label, label: found.label }
+  }
+  return { category: '格式设置', label: templateRuleLabels[activeTextRole.value] }
+})
+
+function isTargetConfigured(target: InspectorTarget): boolean {
+  const rules = liveRules.value
+  if (target === 'page') return Boolean(rules.page)
+  if (target === 'automation') return structureRuleIds.some((key) => Boolean(rules[key]))
+  return Boolean(rules[target as TextRuleId])
+}
+
+function getTargetShortSpec(target: InspectorTarget): string {
+  const rules = liveRules.value
+  if (target === 'page') {
+    if (!rules.page) return ''
+    if (rules.page.margins?.top) return `${millimeters(rules.page.margins.top)}mm`
+    return '已设'
+  }
+  if (target === 'automation') {
+    const count = structureRuleIds.filter((key) => Boolean(rules[key])).length
+    return count ? `${count}项` : ''
+  }
+  const rule = rules[target as TextRuleId]
+  if (!rule) return ''
+  const parts: string[] = []
+  if (rule.font?.name) parts.push(rule.font.name.replace(/_GB2312|简体/g, ''))
+  if (rule.font?.size !== undefined) parts.push(formatShortSize(rule.font.size))
+  if (parts.length) return parts.join(' ')
+  return '已设'
+}
+
+const configuredTargetCount = computed(() =>
+  FORMAT_CATEGORIES.reduce(
+    (sum, cat) => sum + cat.items.filter((item) => isTargetConfigured(item.id)).length,
+    0,
+  ),
+)
+
+const visibleFormatCategories = computed(() => {
+  if (dirFilter.value === 'all') return FORMAT_CATEGORIES
+  return FORMAT_CATEGORIES.map((cat) => ({
+    ...cat,
+    items: cat.items.filter((item) => isTargetConfigured(item.id) || item.id === activeTarget.value),
+  })).filter((cat) => cat.items.length > 0)
+})
+
+function selectFormatTarget(target: InspectorTarget) {
+  if (textRuleIds.includes(target as TextRuleId)) {
+    lastTextRole.value = target as TextRuleId
+  }
+  activeTarget.value = target
+  inspectorScrollRef.value?.scrollTo({ top: 0 })
+  if (typeof window !== 'undefined' && window.innerWidth <= 768) {
+    mobileEditorTab.value = 'inspector'
+  }
+}
+
+function onExtractDragOver(event: DragEvent) {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  event.dataTransfer.dropEffect = extracting.value ? 'none' : 'copy'
+  extractDragOver.value = !extracting.value
+}
+
+function onExtractDragLeave(event: DragEvent) {
+  const next = event.relatedTarget
+  if (!(next instanceof Node) || !(event.currentTarget as HTMLElement).contains(next)) {
+    extractDragOver.value = false
+  }
+}
+
+function onExtractDrop(event: DragEvent) {
+  extractDragOver.value = false
+  if (extracting.value) return
+  const file = event.dataTransfer?.files?.[0]
+  if (file) void extractSampleFile(file)
+}
 
 const busy = ref(false)
 const extracting = ref(false)
@@ -106,36 +272,40 @@ const editingTemplate = computed(() =>
   editingId.value ? props.templates.find((item) => item.id === editingId.value) || null : null,
 )
 
-const liveRules = computed(() => buildTemplateRules({
-  width: width.value,
-  height: height.value,
-  margins: margins.value,
-  groups: groups.value,
-  structure: structure.value,
-  originalPageRule: originalPageRule.value,
-}))
+const liveRules = computed(() =>
+  buildTemplateRules({
+    width: width.value,
+    height: height.value,
+    margins: margins.value,
+    groups: groups.value,
+    structure: structure.value,
+    originalPageRule: originalPageRule.value,
+  }),
+)
 
 const configuredCount = computed(() => Object.keys(liveRules.value).length)
 
-const hasAutomationConfigured = computed(() =>
-  Boolean(
-    liveRules.value.numbering ||
-      liveRules.value.toc ||
-      liveRules.value.pageNumbers ||
-      liveRules.value.tableLayout ||
-      liveRules.value.furniture,
-  ),
+const isLandscapePaper = computed(
+  () => typeof width.value === 'number' && typeof height.value === 'number' && width.value > height.value,
 )
 
-const isTextTarget = computed(() =>
-  textRuleIds.includes(activeTarget.value as TextRuleId),
+const isPortraitPaper = computed(
+  () => typeof width.value === 'number' && typeof height.value === 'number' && height.value >= width.value,
 )
+
+const activeMarginPreset = computed<'standard' | 'official' | 'narrow' | ''>(() => {
+  const { top, bottom, left, right } = margins.value
+  if (top === 25.4 && bottom === 25.4 && left === 31.7 && right === 31.7) return 'standard'
+  if (top === 37 && bottom === 35 && left === 28 && right === 26) return 'official'
+  if (top === 20 && bottom === 20 && left === 22 && right === 22) return 'narrow'
+  return ''
+})
 
 function serializeEditorState() {
   return JSON.stringify({
     name: name.value.trim(),
     rules: liveRules.value,
-    frontMatterSource:frontMatterSource.value,
+    frontMatterSource: frontMatterSource.value,
   })
 }
 
@@ -176,6 +346,7 @@ function loadDraftIntoEditor(
   }
   if (!options?.preserveSnapshot) {
     activeTarget.value = 'body'
+    lastTextRole.value = 'body'
     savedSnapshot.value = options?.markDirty ? '' : serializeEditorState()
   }
   view.value = 'editor'
@@ -251,7 +422,7 @@ watch(
 function onPageKeydown(event: KeyboardEvent) {
   if (!pageRootRef.value?.offsetParent) return
   if (event.key === 'Escape') {
-    if (pendingLeaveToGallery.value) return // The native dialog handles Escape.
+    if (pendingLeaveToGallery.value) return
     if (confirmDelete.value) {
       confirmDelete.value = false
       return
@@ -278,9 +449,11 @@ async function openNewBlank() {
 
 async function openStarterPreset(draft: TemplateDraft) {
   const copy = structuredClone(draft)
-  for (const id of textRuleIds) {
-    const rule = copy.rules[id]
-    if (rule && (rule.font?.bold !== undefined || rule.font?.italic !== undefined)) rule.preserveInlineEmphasis = true
+  for (const roleId of textRuleIds) {
+    const rule = copy.rules[roleId]
+    if (rule && (rule.font?.bold !== undefined || rule.font?.italic !== undefined)) {
+      rule.preserveInlineEmphasis = true
+    }
   }
   loadDraftIntoEditor(copy, null, undefined, { markDirty: true })
   await nextTick()
@@ -296,7 +469,7 @@ async function duplicateTemplate(template: LayoutTemplate) {
     {
       name: `${template.name} 副本`.slice(0, 80),
       rules: structuredClone(template.rules),
-      frontMatterSource:template.frontMatterSource,
+      frontMatterSource: template.frontMatterSource,
     },
     null,
     undefined,
@@ -306,11 +479,18 @@ async function duplicateTemplate(template: LayoutTemplate) {
   nameRef.value?.focus()
 }
 
-function handlePreviewSelect(target: InspectorTarget) {
+async function handlePreviewSelect(target: InspectorTarget) {
+  if (textRuleIds.includes(target as TextRuleId)) {
+    lastTextRole.value = target as TextRuleId
+  }
   activeTarget.value = target
-  if (typeof window !== 'undefined' && window.innerWidth <= 768) {
+  inspectorScrollRef.value?.scrollTo({ top: 0 })
+  if (typeof window !== 'undefined' && window.innerWidth <= 1120) {
     mobileEditorTab.value = 'inspector'
   }
+  await nextTick()
+  const activeBtn = dirListRef.value?.querySelector<HTMLElement>(`[data-target="${target}"]`)
+  activeBtn?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
 }
 
 function clearCurrentTarget() {
@@ -367,12 +547,17 @@ async function extractTemplate(request: (endpoint: string) => Promise<TemplateEx
     const result = await request('/api/templates/extract-draft')
     if (generation !== editorGeneration) return
     if (intoEditor) {
-      loadDraftIntoEditor({
-        name: name.value.trim() ? name.value : result.name,
-        rules: mergeExtractedRules(liveRules.value, result.rules),
-        frontMatterSource:result.frontMatterSource ?? frontMatterSource.value,
-      }, editingId.value, editingVersion.value, { preserveSnapshot: true })
-    } else loadDraftIntoEditor(result,null,undefined,{markDirty:true})
+      loadDraftIntoEditor(
+        {
+          name: name.value.trim() ? name.value : result.name,
+          rules: mergeExtractedRules(liveRules.value, result.rules),
+          frontMatterSource: result.frontMatterSource ?? frontMatterSource.value,
+        },
+        editingId.value,
+        editingVersion.value,
+        { preserveSnapshot: true },
+      )
+    } else loadDraftIntoEditor(result, null, undefined, { markDirty: true })
     extractionDetails.value = result
   } catch (cause) {
     if (generation === editorGeneration) await reportError(cause, '模板提取失败')
@@ -381,9 +566,11 @@ async function extractTemplate(request: (endpoint: string) => Promise<TemplateEx
   }
 }
 
-function extractFromBytes(endpoint: string, bytes: ArrayBuffer, name: string) {
-  return api<TemplateExtraction>(`${endpoint}?name=${encodeURIComponent(name)}`, {
-    method: 'POST', headers: { 'content-type': docxContentType }, body: bytes,
+function extractFromBytes(endpoint: string, bytes: ArrayBuffer, fileName: string) {
+  return api<TemplateExtraction>(`${endpoint}?name=${encodeURIComponent(fileName)}`, {
+    method: 'POST',
+    headers: { 'content-type': docxContentType },
+    body: bytes,
   })
 }
 
@@ -397,7 +584,8 @@ async function extractFromCurrentDoc() {
       return extractFromBytes(endpoint, bytes, activeDocName || '当前文稿')
     }
     return api<TemplateExtraction>(endpoint, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ documentId: activeDocId, revision: activeDocRevision }),
     })
   })
@@ -447,7 +635,7 @@ async function save(): Promise<boolean> {
         body: JSON.stringify({
           name: name.value.trim(),
           rules: liveRules.value,
-          frontMatterSource:frontMatterSource.value,
+          frontMatterSource: frontMatterSource.value,
           version: editingVersion.value,
         }),
       },
@@ -475,7 +663,14 @@ function saveCurrent() {
   }
 }
 
+async function prepareLogout() {
+  if (busy.value || extracting.value) return false
+  return !isEditorDirty.value || await save()
+}
+
 defineExpose({
+  prepareLogout,
+  hasUnsavedChanges: () => isEditorDirty.value,
   requestGallery,
   openTemplateById,
   extractSampleFile,
@@ -518,154 +713,140 @@ async function removeTemplate(template: LayoutTemplate) {
       @change="onSampleFileChange"
     />
 
-    <!-- ==================== 第一层：模板画廊总览页 ==================== -->
+    <!-- ==================== 第一层：极简原生办公模板列表 ==================== -->
     <template v-if="view === 'gallery'">
-      <div class="gallery-scroll">
-        <div class="gallery-content">
-          <div v-if="activeDocName" class="gallery-back-row">
-            <button
-              class="button button-quiet button-compact"
-              type="button"
-              @click="emit('back')"
-            >
-              <ArrowLeft :size="14" />
-              <span>返回文稿</span>
-            </button>
-          </div>
+      <header class="simple-topbar">
+        <div class="topbar-left">
+          <button
+            v-if="activeDocName"
+            class="button button-text"
+            type="button"
+            @click="emit('back')"
+          >
+            <ArrowLeft :size="14" />
+            <span>返回文稿</span>
+          </button>
+        </div>
+        <div class="topbar-right">
+          <slot name="topbar-extra" />
+        </div>
+      </header>
 
-          <header class="gallery-head">
-            <div class="gallery-title-block">
-              <div class="section-title-group">
-                <h1 :id="`${id}-title`" class="home-title">排版模板</h1>
-                <span class="section-count-badge">{{ templates.length }}</span>
-              </div>
+      <div class="gallery-scroll">
+        <div class="gallery-container">
+          <header class="gallery-hero-row">
+            <div>
+              <h1 :id="`${id}-title`" class="gallery-title">排版模板</h1>
+              <p class="gallery-subtitle">保存常用字体、段落与页边距规范，在对话中一键套用。</p>
             </div>
 
-            <div class="gallery-head-actions">
+            <div class="gallery-actions">
               <button
                 v-if="activeDocId"
-                class="button button-quiet"
+                class="button button-quiet button-compact"
                 type="button"
                 :disabled="extracting"
                 @click="extractFromCurrentDoc"
               >
-                <LoaderCircle v-if="extracting" :size="14" class="spin" />
-                <FileInput v-else :size="14" />
+                <LoaderCircle v-if="extracting" :size="13" class="spin" />
+                <FileInput v-else :size="13" />
                 <span>从当前文档提取</span>
               </button>
               <button
-                class="button button-quiet"
+                class="button button-quiet button-compact"
                 type="button"
                 :disabled="extracting"
                 @click="sampleInputRef?.click()"
               >
-                <LoaderCircle v-if="extracting" :size="14" class="spin" />
-                <FileInput v-else :size="14" />
-                <span>从 DOCX 提取模板</span>
+                <LoaderCircle v-if="extracting" :size="13" class="spin" />
+                <FileInput v-else :size="13" />
+                <span>从 DOCX 提取</span>
               </button>
-              <button class="button button-primary" type="button" @click="openNewBlank">
-                <Plus :size="15" />
+              <button class="button button-primary button-compact" type="button" @click="openNewBlank">
+                <Plus :size="13" />
                 <span>新建模板</span>
               </button>
             </div>
           </header>
 
-          <p v-if="extracting" class="template-feedback" role="status">正在提取样板规则…</p>
+          <p v-if="extracting" class="inline-feedback" role="status">正在提取 DOCX 排版规则…</p>
+          <p v-if="error" ref="errorRef" class="inline-feedback is-error" role="alert" tabindex="-1">{{ error }}</p>
 
-          <p v-if="error" ref="errorRef" class="template-feedback is-error" role="alert" tabindex="-1">
-            {{ error }}
-          </p>
-
-          <!-- 快速起步预设区（带真实微缩纸页样张预览） -->
-          <section class="starter-section" aria-label="预设起步">
-            <div class="section-subhead">
-              <span class="starter-label">预设起步</span>
-            </div>
-
-            <div class="starter-pills">
-              <button
-                v-for="preset in TEMPLATE_STARTER_PRESETS"
-                :key="preset.id"
-                type="button"
-                class="starter-card"
-                @click="openStarterPreset(preset.draft)"
-              >
-                <div class="starter-card-thumb" aria-hidden="true">
-                  <div class="starter-paper-mini">
-                    <TemplatePaperPreview :rules="preset.draft.rules" thumbnail />
-                  </div>
-                </div>
-                <div class="starter-card-copy">
-                  <div class="starter-card-top">
-                    <strong>{{ preset.label }}</strong>
-                    <ArrowRight :size="13" class="starter-card-arrow" aria-hidden="true" />
-                  </div>
-                  <span>{{ preset.badge }}</span>
-                </div>
-              </button>
-            </div>
-          </section>
-
-          <!-- 我的模板区：有数据时展示对齐搜索与卡片网格；空态展示居中均衡引导卡 -->
-          <section class="saved-templates-section" aria-label="已保存模板">
-            <div v-if="templates.length" class="saved-section-bar">
-              <div class="section-title-group">
-                <h2 class="saved-section-title">我的模板</h2>
-                <span class="section-count-badge">{{ filteredTemplates.length }}</span>
-              </div>
-
-              <label class="search-pill is-compact gallery-inline-search">
-                <Search :size="14" />
+          <!-- 1. 我的模板（Notion / 飞书风格干净列表） -->
+          <section class="list-section" aria-label="我的模板">
+            <div class="list-section-head">
+              <h2>我的模板</h2>
+              <label v-if="templates.length" class="list-search-box">
+                <Search :size="13" aria-hidden="true" />
                 <input
                   v-model="searchQuery"
                   type="search"
-                  placeholder="筛选已保存模板…"
+                  placeholder="搜索模板…"
                   aria-label="搜索排版模板"
                 />
               </label>
             </div>
 
-            <div v-if="loading && !templates.length" class="gallery-empty" role="status">
-              正在读取已保存模板…
+            <div v-if="loading && !templates.length" class="list-empty-note" role="status">
+              正在读取模板…
             </div>
 
-            <div v-else-if="!templates.length" class="templates-empty-card">
-              <div class="templates-empty-copy">
-                <strong>暂无自定义模板</strong>
-              </div>
+            <div
+              v-else-if="!templates.length"
+              class="list-empty-drop"
+              :class="{ 'is-dragging': extractDragOver }"
+              @dragenter.prevent.stop="onExtractDragOver"
+              @dragover.prevent.stop="onExtractDragOver"
+              @dragleave.stop="onExtractDragLeave"
+              @drop.prevent.stop="onExtractDrop"
+            >
+              <p>{{ extractDragOver ? '松开即可自动提取排版规则' : '还没有保存的模板，可以直接拖入一份排好版的 .docx，或从下方标准规范开始。' }}</p>
+              <button class="button button-quiet button-compact" type="button" @click="sampleInputRef?.click()">
+                选择 DOCX 提取
+              </button>
             </div>
 
-            <div v-else-if="searchQuery.trim() && !filteredTemplates.length" class="home-search-empty" role="status">
+            <div v-else-if="searchQuery.trim() && !filteredTemplates.length" class="list-empty-note" role="status">
               <span>未找到包含“{{ searchQuery.trim() }}”的模板</span>
               <button class="button button-text" type="button" @click="searchQuery = ''">清空搜索</button>
             </div>
 
-            <div v-else class="board-grid">
-              <article v-for="tpl in filteredTemplates" :key="tpl.id" class="board-card tpl-card">
-                <button class="board-card-main" type="button" @click="openExisting(tpl)">
-                  <div class="doc-cover-tray" aria-hidden="true">
-                    <div class="paper-sheet tpl-thumb-sheet">
-                      <TemplatePaperPreview :rules="tpl.rules" thumbnail />
-                    </div>
-                  </div>
-                  <div class="board-meta">
-                    <span class="board-name" :title="tpl.name">{{ tpl.name }}</span>
-                    <span class="board-sub">{{ summarizeTemplateHuman(tpl) }}</span>
-                  </div>
+            <div v-else class="tpl-list" role="list">
+              <div v-for="tpl in filteredTemplates" :key="tpl.id" class="tpl-list-row" role="listitem">
+                <button type="button" class="tpl-row-main" @click="openExisting(tpl)">
+                  <FileText :size="15" class="tpl-row-icon" aria-hidden="true" />
+                  <span class="tpl-row-text">
+                    <strong>{{ tpl.name }}</strong>
+                    <span>{{ summarizeTemplateHuman(tpl) }}</span>
+                  </span>
                 </button>
 
-                <div class="tpl-card-tools">
+                <div v-if="galleryDeleteId === tpl.id" class="tpl-row-confirm">
+                  <span>确认删除？</span>
+                  <button class="button button-quiet button-compact" type="button" :disabled="busy" @click="galleryDeleteId = null">取消</button>
+                  <button class="button button-primary button-compact" type="button" :disabled="busy" @click="removeTemplate(tpl)">删除</button>
+                </div>
+
+                <div v-else class="tpl-row-actions">
                   <button
-                    class="tpl-card-icon-btn"
+                    v-if="activeDocId"
+                    class="row-text-btn"
                     type="button"
-                    title="复制一份并编辑"
+                    @click.stop="emit('apply', tpl)"
+                  >
+                    引用
+                  </button>
+                  <button
+                    class="row-icon-btn"
+                    type="button"
+                    title="复制模板"
                     aria-label="复制模板"
                     @click.stop="duplicateTemplate(tpl)"
                   >
                     <Copy :size="13" />
                   </button>
                   <button
-                    class="tpl-card-icon-btn is-danger"
+                    class="row-icon-btn is-danger"
                     type="button"
                     title="删除模板"
                     aria-label="删除模板"
@@ -674,38 +855,45 @@ async function removeTemplate(template: LayoutTemplate) {
                     <Trash2 :size="13" />
                   </button>
                 </div>
+              </div>
+            </div>
+          </section>
 
-                <!-- 卡片内轻量删除确认 -->
-                <div v-if="galleryDeleteId === tpl.id" class="tpl-card-confirm" @click.stop>
-                  <span>删除「{{ tpl.name }}」？</span>
-                  <div>
-                    <button class="button button-quiet button-compact" type="button" :disabled="busy" @click="galleryDeleteId = null">取消</button>
-                    <button class="button button-primary button-compact" type="button" :disabled="busy" @click="removeTemplate(tpl)">删除</button>
-                  </div>
+          <!-- 2. 标准起手模板（极简三列文本卡片，无灰盒与多余标签） -->
+          <section class="list-section" aria-label="常用标准模板">
+            <div class="list-section-head">
+              <h2>从标准规范开始</h2>
+            </div>
+
+            <div class="starter-row-grid">
+              <button
+                v-for="preset in TEMPLATE_STARTER_PRESETS"
+                :key="preset.id"
+                type="button"
+                class="starter-item-card"
+                @click="openStarterPreset(preset.draft)"
+              >
+                <div class="starter-item-top">
+                  <strong>{{ preset.label }}</strong>
+                  <ArrowUpRight :size="14" class="starter-item-arrow" aria-hidden="true" />
                 </div>
-              </article>
-
+                <span>{{ preset.badge }}</span>
+              </button>
             </div>
           </section>
         </div>
       </div>
     </template>
 
-    <!-- ==================== 第二层：单模板所见即所得可视化编辑器 ==================== -->
+    <!-- ==================== 第二层：清爽两栏模板编辑器（左安静预览 + 右清晰设置） ==================== -->
     <template v-else>
-      <header class="editor-topbar">
-        <div class="editor-topbar-left">
-          <button
-            class="button button-text doc-back-btn"
-            type="button"
-            @click="requestGallery"
-          >
-            <ArrowLeft :size="15" />
+      <header class="simple-topbar">
+        <div class="topbar-left">
+          <button class="button button-text" type="button" @click="requestGallery">
+            <ArrowLeft :size="14" />
             <span>模板库</span>
           </button>
-
           <span class="topbar-sep" aria-hidden="true">/</span>
-
           <div class="editor-name-wrap">
             <label class="visually-hidden" :for="`${id}-tpl-name`">模板名称</label>
             <input
@@ -717,18 +905,16 @@ async function removeTemplate(template: LayoutTemplate) {
               placeholder="输入模板名称"
               @input="error = ''; notice = ''; pendingLeaveToGallery = false"
             />
-            <span v-if="!editingVersion" class="doc-rev-slot">新建</span>
-            <span v-if="isEditorDirty" class="doc-dirty-dot" title="有未保存的模板修改" />
+            <span v-if="isEditorDirty" class="doc-dirty-dot" title="有未保存的修改" />
           </div>
         </div>
 
-        <div class="editor-topbar-right">
+        <div class="topbar-right">
           <button
             v-if="activeDocId"
             class="button button-quiet button-compact"
             type="button"
             :disabled="extracting || busy"
-            title="从当前正在编辑的文档自动读取格式"
             @click="extractFromCurrentDoc"
           >
             <FileInput :size="13" />
@@ -738,14 +924,12 @@ async function removeTemplate(template: LayoutTemplate) {
             class="button button-quiet button-compact"
             type="button"
             :disabled="extracting || busy"
-            title="选择一份排好版的 .docx 样本自动提取格式"
             @click="sampleInputRef?.click()"
           >
             <LoaderCircle v-if="extracting" :size="13" class="spin" />
             <FileInput v-else :size="13" />
-            <span>从样板提取</span>
+            <span>从 DOCX 提取</span>
           </button>
-
           <button
             class="button button-primary button-compact"
             type="button"
@@ -755,6 +939,7 @@ async function removeTemplate(template: LayoutTemplate) {
             <LoaderCircle v-if="busy" :size="13" class="spin" />
             <span>{{ busy ? '保存中…' : '保存模板' }}</span>
           </button>
+          <slot name="topbar-extra" />
         </div>
       </header>
 
@@ -785,56 +970,52 @@ async function removeTemplate(template: LayoutTemplate) {
         <Check :size="13" />
         <span>{{ notice }}</span>
       </div>
+
       <div v-if="extracting || (extractionDetails && !error)" class="editor-extraction-wrap">
-        <div class="extraction-notice is-compact" role="status">
+        <div class="extraction-notice" role="status">
           <div class="extraction-notice-head">
             <div class="extraction-notice-title">
-              <span class="extraction-status-icon" :class="{ 'is-loading': extracting }">
-                <LoaderCircle v-if="extracting" :size="14" class="spin" />
-                <Check v-else :size="14" />
-              </span>
-              <span v-if="extracting">正在提取样板规则…</span>
-              <span v-else-if="extractionDetails">已填入，待保存</span>
+              <LoaderCircle v-if="extracting" :size="13" class="spin" />
+              <Check v-else :size="13" />
+              <span v-if="extracting">正在提取规则…</span>
+              <span v-else-if="extractionDetails">已提取 {{ Object.keys(extractionDetails.rules).length }} 项规则，调整后保存即可</span>
             </div>
-            <div v-if="!extracting && extractionDetails" class="extraction-notice-actions">
-              <button
-                class="icon-button-compact"
-                type="button"
-                aria-label="关闭提取提示"
-                title="关闭提示"
-                @click="extractionDetails = null"
-              >
-                <X :size="14" />
-              </button>
-            </div>
+            <button
+              v-if="!extracting && extractionDetails"
+              class="icon-button-compact"
+              type="button"
+              aria-label="关闭提取提示"
+              @click="extractionDetails = null"
+            >
+              <X :size="14" />
+            </button>
           </div>
-          <details v-if="!extracting && extractionDetails" class="extraction-disclosure">
+          <details v-if="!extracting && extractionDetails?.issues?.length" class="extraction-disclosure">
             <summary>
-              <ChevronRight :size="13" class="disclosure-chevron" aria-hidden="true" />
-              <span>提取详情（{{ Object.keys(extractionDetails.rules).length }} 项规则{{ extractionDetails.issues?.length ? ` · ${extractionDetails.issues.length} 条说明` : '' }}）</span>
+              <ChevronRight :size="12" class="disclosure-chevron" aria-hidden="true" />
+              <span>查看 {{ extractionDetails.issues.length }} 条说明</span>
             </summary>
-            <div class="extraction-disclosure-body">
-              <div class="extraction-rule-chips">
-                <span
-                  v-for="ruleKey in Object.keys(extractionDetails.rules)"
-                  :key="ruleKey"
-                  class="extraction-rule-chip"
-                >
-                  {{ templateRuleLabels[ruleKey as TemplateRuleId] }}
-                </span>
-              </div>
-              <ul v-if="extractionDetails.issues?.length" class="extraction-issue-list">
-                <li v-for="item in extractionDetails.issues" :key="item.target">
-                  <strong>{{ item.target }}：</strong>{{ item.reason }}
-                </li>
-              </ul>
-            </div>
+            <ul class="extraction-issue-list">
+              <li v-for="item in extractionDetails.issues" :key="item.target">
+                <strong>{{ item.target }}：</strong>{{ item.reason }}
+              </li>
+            </ul>
           </details>
         </div>
       </div>
 
-      <!-- 移动端预览 / 样式切换条（仅 <= 768px 显示） -->
-      <div class="mobile-tpl-tabs" role="tablist" aria-label="切换模板设置与样张预览">
+      <!-- 窄屏切换 -->
+      <div class="mobile-tpl-tabs" role="tablist" aria-label="切换目录、设置与预览">
+        <button
+          type="button"
+          role="tab"
+          class="tab-dir-only-sm"
+          :aria-selected="mobileEditorTab === 'directory'"
+          :class="{ 'is-active': mobileEditorTab === 'directory' }"
+          @click="mobileEditorTab = 'directory'"
+        >
+          格式目录
+        </button>
         <button
           type="button"
           role="tab"
@@ -842,7 +1023,7 @@ async function removeTemplate(template: LayoutTemplate) {
           :class="{ 'is-active': mobileEditorTab === 'inspector' }"
           @click="mobileEditorTab = 'inspector'"
         >
-          样式设置
+          格式编辑
         </button>
         <button
           type="button"
@@ -851,187 +1032,170 @@ async function removeTemplate(template: LayoutTemplate) {
           :class="{ 'is-active': mobileEditorTab === 'preview' }"
           @click="mobileEditorTab = 'preview'"
         >
-          A4 实时预览
+          纸面预览
         </button>
       </div>
 
-      <!-- 主画布（左侧实时 A4 样张直点编辑 + 右侧 Word 风格检查器） -->
-      <div class="visual-editor-grid" :class="`mobile-tab-${mobileEditorTab}`">
-        <div class="preview-canvas">
-          <TemplatePaperPreview
-            :rules="liveRules"
-            :selected="activeTarget"
-            interactive
-            @select="handlePreviewSelect"
-          />
-        </div>
-
-        <aside class="inspector-pane" aria-label="样式属性检查器">
-          <!-- 1. 全部角色与版式规则常驻展开，一目了然 -->
-          <div class="inspector-nav">
-            <div class="inspector-nav-row">
+      <!-- 清爽三段工作台：左分类格式目录 | 中全展开格式编辑 | 右安静 A4 实时预览 -->
+      <div class="clean-editor-grid" :class="`mobile-tab-${mobileEditorTab}`">
+        <!-- 1. 常驻全量分类格式目录（无下拉隐藏，无折叠） -->
+        <nav class="format-dir-pane" aria-label="全部格式分类目录">
+          <div class="format-dir-head">
+            <span class="format-dir-title">全部格式</span>
+            <div class="dir-filter-pills" role="group" aria-label="筛选格式">
               <button
                 type="button"
-                class="nav-pill"
-                :class="{ 'is-active': activeTarget === 'page', 'is-set': Boolean(liveRules.page) }"
-                @click="activeTarget = 'page'"
+                :class="{ 'is-active': dirFilter === 'all' }"
+                @click="dirFilter = 'all'"
               >
-                <span v-if="Boolean(liveRules.page)" class="nav-dot" />
-                <span>页面</span>
-              </button>
-              <button
-                v-for="role in CORE_TEXT_ROLES"
-                :key="role"
-                type="button"
-                class="nav-pill"
-                :class="{ 'is-active': activeTarget === role, 'is-set': Boolean(liveRules[role]) }"
-                @click="activeTarget = role"
-              >
-                <span v-if="Boolean(liveRules[role])" class="nav-dot" />
-                <span>{{ role === 'title' ? '主标题' : role === 'body' ? '正文' : role === 'heading1' ? '一标' : role === 'heading2' ? '二标' : '三标' }}</span>
-              </button>
-            </div>
-
-            <div class="extra-role-pills">
-              <button
-                v-for="role in EXTRA_TEXT_ROLES"
-                :key="role"
-                type="button"
-                class="nav-pill is-small"
-                :class="{ 'is-active': activeTarget === role, 'is-set': Boolean(liveRules[role]) }"
-                @click="activeTarget = role"
-              >
-                <span v-if="Boolean(liveRules[role])" class="nav-dot" />
-                <span>{{ templateRuleLabels[role] }}</span>
+                全部 {{ totalFormatCount }}
               </button>
               <button
                 type="button"
-                class="nav-pill is-small"
-                :class="{ 'is-active': activeTarget === 'automation', 'is-set': hasAutomationConfigured }"
-                @click="activeTarget = 'automation'"
+                :class="{ 'is-active': dirFilter === 'configured' }"
+                @click="dirFilter = 'configured'"
               >
-                <span v-if="hasAutomationConfigured" class="nav-dot" />
-                <span>编号/表格/页码</span>
+                已设 {{ configuredTargetCount }}
               </button>
             </div>
           </div>
 
-          <!-- 2. 当前选中项标题 + 生效状态 + 重置 -->
-          <div class="inspector-section-head">
-            <div>
-              <h2>
-                {{
-                  activeTarget === 'automation'
-                    ? '自动编号、表格与页码'
-                    : templateRuleLabels[activeTarget]
-                }}
-              </h2>
+          <div ref="dirListRef" class="format-dir-scroll">
+            <div v-for="category in visibleFormatCategories" :key="category.id" class="format-cat-group">
+              <div class="format-cat-label">{{ category.label }}</div>
+              <ul class="format-cat-list">
+                <li v-for="item in category.items" :key="item.id">
+                  <button
+                    type="button"
+                    class="format-dir-item"
+                    :data-target="item.id"
+                    :class="{
+                      'is-active': activeTarget === item.id,
+                      'is-configured': isTargetConfigured(item.id),
+                    }"
+                    @click="selectFormatTarget(item.id)"
+                  >
+                    <span class="dir-item-name">{{ item.label }}</span>
+                    <span v-if="isTargetConfigured(item.id)" class="dir-item-meta">
+                      <span class="dir-item-spec">{{ getTargetShortSpec(item.id) }}</span>
+                      <span class="dir-item-dot" aria-hidden="true" />
+                    </span>
+                  </button>
+                </li>
+              </ul>
             </div>
+          </div>
+        </nav>
 
-            <button
-              class="button button-text"
-              type="button"
-              title="清空此项规则（恢复保持原文档不变）"
-              @click="clearCurrentTarget"
-            >
-              <span>清除此规则</span>
-            </button>
+        <!-- 2. 全展开格式编辑面板（无折叠面板） -->
+        <aside class="inspector-pane" aria-label="当前格式设置">
+          <div class="inspector-header-bar">
+            <div class="inspector-title-wrap">
+              <span class="inspector-cat-crumb">{{ activeTargetMeta.category }}</span>
+              <div class="inspector-item-title-row">
+                <h2 class="inspector-item-title">{{ activeTargetMeta.label }}</h2>
+                <span v-if="isTextTarget && isFontOnlyTemplateRule(activeTextRole)" class="font-only-hint">
+                  仅字体
+                </span>
+              </div>
+            </div>
+            <button class="reset-text-btn" type="button" @click="clearCurrentTarget">重置此项</button>
           </div>
 
-          <!-- 3. 当前项编辑内容 -->
-          <div class="inspector-scroll">
-            <!-- A. 可视化页面与四边页边距盒模型 -->
+          <div ref="inspectorScrollRef" class="inspector-scroll">
             <div v-if="activeTarget === 'page'" class="page-inspector">
-              <div class="setting-field">
-                <span>纸张规格</span>
-                <div class="preset-inline-row">
-                  <button
-                    type="button"
-                    class="button button-quiet button-compact"
-                    @click="setPaper('portrait')"
-                  >
-                    A4 纵向
-                  </button>
-                  <button
-                    type="button"
-                    class="button button-quiet button-compact"
-                    @click="setPaper('landscape')"
-                  >
-                    A4 横向
-                  </button>
+              <div class="prop-group">
+                <div class="prop-group-head">
+                  <span class="prop-group-label">纸张方向与尺寸</span>
                 </div>
-              </div>
-
-              <div class="inspector-row-2">
-                <div class="setting-field">
-                  <label :for="`${id}-pw`">宽 (mm)</label>
-                  <input :id="`${id}-pw`" v-model.number="width" type="number" min="17.64" max="558.8" step="0.1" placeholder="210" />
+                <div class="segmented-inline">
+                  <button type="button" :class="{ 'is-active': isPortraitPaper }" @click="setPaper('portrait')">A4 纵向</button>
+                  <button type="button" :class="{ 'is-active': isLandscapePaper }" @click="setPaper('landscape')">A4 横向</button>
                 </div>
-                <div class="setting-field">
-                  <label :for="`${id}-ph`">高 (mm)</label>
-                  <input :id="`${id}-ph`" v-model.number="height" type="number" min="17.64" max="558.8" step="0.1" placeholder="297" />
-                </div>
-              </div>
-
-              <div class="setting-field">
-                <div class="field-top-bar">
-                  <span>四边页边距 (mm)</span>
-                  <div class="preset-link-row">
-                    <button type="button" @click="setMarginPreset('standard')">论文常规</button>
-                    <button type="button" @click="setMarginPreset('official')">国标公文</button>
-                    <button type="button" @click="setMarginPreset('narrow')">适中较窄</button>
-                  </div>
-                </div>
-
-                <!-- 可视化纸框四边盒图 -->
-                <div class="margin-box-diagram">
-                  <div class="margin-edge is-top">
-                    <span>上</span>
-                    <input v-model.number="margins.top" type="number" min="0" max="200" step="0.1" placeholder="—" aria-label="上边距毫米" />
-                  </div>
-                  <div class="margin-edge-mid">
-                    <div class="margin-edge is-left">
-                      <span>左</span>
-                      <input v-model.number="margins.left" type="number" min="0" max="200" step="0.1" placeholder="—" aria-label="左边距毫米" />
-                    </div>
-                    <div class="margin-paper-core" aria-hidden="true">版心区域</div>
-                    <div class="margin-edge is-right">
-                      <span>右</span>
-                      <input v-model.number="margins.right" type="number" min="0" max="200" step="0.1" placeholder="—" aria-label="右边距毫米" />
+                <div class="inspector-row-2">
+                  <div class="setting-field">
+                    <label :for="`${id}-pw`">宽度</label>
+                    <div class="unit-input">
+                      <input :id="`${id}-pw`" v-model.number="width" type="number" min="17.64" max="558.8" step="0.1" placeholder="210" />
+                      <span>mm</span>
                     </div>
                   </div>
-                  <div class="margin-edge is-bottom">
-                    <span>下</span>
-                    <input v-model.number="margins.bottom" type="number" min="0" max="200" step="0.1" placeholder="—" aria-label="下边距毫米" />
+                  <div class="setting-field">
+                    <label :for="`${id}-ph`">高度</label>
+                    <div class="unit-input">
+                      <input :id="`${id}-ph`" v-model.number="height" type="number" min="17.64" max="558.8" step="0.1" placeholder="297" />
+                      <span>mm</span>
+                    </div>
                   </div>
                 </div>
               </div>
 
-              <div class="setting-field">
-                <label :for="`${id}-gutter`">装订线 (mm)</label>
-                <input :id="`${id}-gutter`" v-model.number="margins.gutter" type="number" min="0" max="100" step="0.5" placeholder="留空不改" />
+              <div class="prop-group">
+                <span class="prop-group-label">页边距</span>
+                <div class="segmented-inline is-triple">
+                  <button type="button" :class="{ 'is-active': activeMarginPreset === 'standard' }" @click="setMarginPreset('standard')">论文常规</button>
+                  <button type="button" :class="{ 'is-active': activeMarginPreset === 'official' }" @click="setMarginPreset('official')">国标公文</button>
+                  <button type="button" :class="{ 'is-active': activeMarginPreset === 'narrow' }" @click="setMarginPreset('narrow')">适中较窄</button>
+                </div>
+                <div class="inspector-row-2">
+                  <div class="setting-field">
+                    <label :for="`${id}-mt`">上边距</label>
+                    <div class="unit-input">
+                      <input :id="`${id}-mt`" v-model.number="margins.top" type="number" min="0" max="200" step="0.1" placeholder="25.4" />
+                      <span>mm</span>
+                    </div>
+                  </div>
+                  <div class="setting-field">
+                    <label :for="`${id}-mb`">下边距</label>
+                    <div class="unit-input">
+                      <input :id="`${id}-mb`" v-model.number="margins.bottom" type="number" min="0" max="200" step="0.1" placeholder="25.4" />
+                      <span>mm</span>
+                    </div>
+                  </div>
+                  <div class="setting-field">
+                    <label :for="`${id}-ml`">左边距</label>
+                    <div class="unit-input">
+                      <input :id="`${id}-ml`" v-model.number="margins.left" type="number" min="0" max="200" step="0.1" placeholder="31.7" />
+                      <span>mm</span>
+                    </div>
+                  </div>
+                  <div class="setting-field">
+                    <label :for="`${id}-mr`">右边距</label>
+                    <div class="unit-input">
+                      <input :id="`${id}-mr`" v-model.number="margins.right" type="number" min="0" max="200" step="0.1" placeholder="31.7" />
+                      <span>mm</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="prop-group is-last">
+                <div class="setting-field">
+                  <label :for="`${id}-gutter`">装订线</label>
+                  <div class="unit-input">
+                    <input :id="`${id}-gutter`" v-model.number="margins.gutter" type="number" min="0" max="100" step="0.5" placeholder="留空不改" />
+                    <span>mm</span>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <!-- B. 自动编号 / 表格版式 / 页码 / 目录开关面板 -->
             <div v-else-if="activeTarget === 'automation'" class="automation-inspector">
-              <div v-for="ruleId in structureRuleIds" :key="ruleId" class="auto-card">
+              <div v-for="ruleId in structureRuleIds" :key="ruleId" class="auto-section">
                 <TemplateStructureFields v-model="structure" :rule-id="ruleId" />
               </div>
             </div>
 
-            <!-- C. Word 风格文字角色属性面板 -->
             <TemplateRuleFields
               v-else
-              v-model="groups[activeTarget as TextRuleId]"
-              :font-only="isFontOnlyTemplateRule(activeTarget)"
-              :label="templateRuleLabels[activeTarget as TextRuleId]"
+              v-model="groups[activeTextRole]"
+              :font-only="isFontOnlyTemplateRule(activeTextRole)"
+              :label="templateRuleLabels[activeTextRole]"
             />
           </div>
 
-          <!-- 4. 检查器底部：已生效规则数 + 删除 -->
           <footer class="inspector-foot">
-            <span class="inspector-foot-count">已启用 {{ configuredCount }} 项规则</span>
+            <span class="inspector-foot-count">已配置 {{ configuredCount }} 项规则</span>
 
             <template v-if="editingTemplate && !confirmDelete">
               <button
@@ -1050,6 +1214,17 @@ async function removeTemplate(template: LayoutTemplate) {
             </div>
           </footer>
         </aside>
+
+        <!-- 3. 安静 A4 实时预览 -->
+        <div class="preview-canvas">
+          <p class="canvas-hint">点击纸面对应区域可直接定位左侧格式</p>
+          <TemplatePaperPreview
+            :rules="liveRules"
+            :selected="activeTarget"
+            interactive
+            @select="handlePreviewSelect"
+          />
+        </div>
       </div>
     </template>
   </section>

@@ -43,7 +43,7 @@ function tableSummary(table) {
   return { ...summary, ...(omittedDetails.length ? { omittedDetails } : {}) }
 }
 
-export function projectInspection(data, { offset = 0, limit = 40, indices, view = 'paragraphs', detail = indices ? 'formatting' : 'structure', tableIndex, request } = {}) {
+export function projectInspection(data, { offset = 0, limit = 40, indices, view = 'paragraphs', detail = indices ? 'formatting' : 'structure', tableIndex, request, query } = {}) {
   if (!['structure', 'formatting'].includes(detail)) throw new Error('未知详细程度')
   if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 80) throw new Error('分页参数无效')
   const collections = { paragraphs: data.paragraphs, tables: data.tables, cells: data.cells || [], floatingObjects: data.floatingObjects || [], sections: data.sections,
@@ -52,15 +52,17 @@ export function projectInspection(data, { offset = 0, limit = 40, indices, view 
   if (!tableDetail && view !== 'summary' && !Object.hasOwn(collections, view)) throw new Error('未知结构视图')
   if (tableDetail ? !Number.isSafeInteger(tableIndex) || tableIndex < 0 || tableIndex >= data.tables.length : tableIndex !== undefined) throw new Error('表格明细视图需要有效的 tableIndex')
   if (indices && (view !== 'paragraphs' || !Array.isArray(indices) || !indices.length || indices.length > 80 || indices.some(i => !Number.isInteger(i) || i < 0 || i >= data.paragraphs.length))) throw new Error('段落索引无效')
+  if (query !== undefined && (view !== 'paragraphs' || indices || !query.trim())) throw new Error('请输入段落关键词，且不要同时传入段落索引')
+  const keyword = query?.trim().toLowerCase()
+  if (keyword) collections.paragraphs = data.paragraphs.filter(paragraph => paragraph.text.toLowerCase().includes(keyword))
   const targets = indices && [...new Set(indices)]
   const source = tableDetail ? data.tables[tableIndex][view === 'tableRows' ? 'rowDetails' : 'cellDetails'] || []
     : view === 'summary' ? [] : collections[view]
   const selected = targets ? targets.map(i => data.paragraphs[i]) : source.slice(offset, offset + limit)
-  const compact = Boolean(indices) || detail === 'formatting' || tableDetail || view === 'pageNumbers'
   const result = { hash: data.hash, view, detail, ...(tableDetail ? {tableIndex} : {}), items: [],
     readingHint: '只依据实际返回的目标修改。按 nextOffset 或 remainingIndices 续读；摘要、textTruncated 或 detailsOmitted 项不是完整格式证据。表格行和单元格属性用 tableRows/tableCells 加 tableIndex 读取。' }
 
-  if (!compact) {
+  if (view === 'summary' && detail === 'structure' || view === 'floatingObjects') {
     Object.assign(result, { partCount:data.partCount, elements:data.elements,
       totals: Object.fromEntries(Object.entries(collections).map(([name, values]) => [name, values.length])),
       recommendations: recommendSkills(data,request), limitations:data.limitations })

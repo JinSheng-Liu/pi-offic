@@ -11,6 +11,7 @@ import { prepareNativeToc, writeNativeToc } from '../server/document/directory/n
 import { existingTocIdentity } from '../server/document/directory/toc-cache.mjs'
 import { templateNumberingLevels } from '../server/document/templates/layout-template-structure.mjs'
 import { extractTemplateFromInspection } from '../server/document/templates/template-extract.mjs'
+import { layoutTemplateRoles } from '../server/document/templates/layout-template-roles.mjs'
 import { inspect } from '../server/document/structure.mjs'
 import { readOoxmlDocument } from '../server/document/ooxml-reader.mjs'
 import { unpack } from '../server/document/package.mjs'
@@ -21,6 +22,36 @@ import { applyThreeLineTableOOXML, validateThreeLineTable } from '../server/docu
 import { documentFixture, paragraph, richParagraph, table } from './helpers/docx-fixture.mjs'
 
 const heading = text => richParagraph(text, '<w:outlineLvl w:val="0"/>')
+
+test('plain numbered report headings inherit a level from a complete bounded peer sequence', async () => {
+  const h2 = text => richParagraph(text, '<w:outlineLvl w:val="1"/>')
+  const bytes = documentFixture(h2('二、现有情况') + paragraph('三、处理结果')
+    + table([['四、表内分项']]) + paragraph('四、风险事项') + h2('五、后续工作')
+    + paragraph('六、单独的候选不推断'))
+  const roles = layoutTemplateRoles(await inspect(bytes), true)
+  assert.equal(roles.get(1),'heading2')
+  assert.equal(roles.get(3),'heading2')
+  assert.equal(roles.get(2),'tableText')
+  assert.equal(roles.get(5),'unknown')
+})
+
+test('natural wording keeps the original page settings during a sample application', () => {
+  const input = {name:'报告样板', omitted:0, rules:{body:{font:{size:12}}, page:{margins:{left:1440}}}}
+  const application = sampleTemplateApplication(input, '按模板排版，保留原页面设置')
+  assert.equal(application.preservePageLayout, true)
+  assert.deepEqual(application.skip, ['page'])
+  assert.equal(application.template.rules.body.font.size, 12)
+})
+
+test('sample body recovers a consistent first-line indent without averaging incompatible examples', async () => {
+  const withIndent = twips => richParagraph('普通正文段落。', `<w:ind w:firstLine="${twips}"/>`)
+  const rule = async values => {
+    const bytes = documentFixture(values.map(withIndent).join(''))
+    return extractTemplateFromInspection(await inspect(bytes),'正文样板.docx',bytes).rules.body.paragraph
+  }
+  assert.equal((await rule([474,480,482,494,0])).firstLineIndent,24.05)
+  assert.equal((await rule([0,0,480,482])).firstLineIndent,undefined)
+})
 
 test('an unusable sample directory can be resolved by retaining a verified target directory', async t => {
   const root = await mkdtemp(join(tmpdir(), 'template-preserve-toc-'))
@@ -400,6 +431,40 @@ test('body typography follows the sample default style when local overrides diff
   assert.ok(!result.unresolvedRequirements.includes('正文 · 字号'))
 })
 
+test('sample body keeps the evidenced line height when native formula paragraphs use other spacing', async () => {
+  const minimum = (text, twips) => richParagraph(text, `<w:spacing w:line="${twips}" w:lineRule="atLeast"/>`)
+  const formula = '<w:p><w:pPr><w:spacing w:line="222" w:lineRule="auto"/></w:pPr>'
+    + '<w:r><w:t>（1）</w:t></w:r><m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">'
+    + '<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></m:oMathPara></w:p>'
+  const inherited = paragraph('该段使用正文的默认行距。')
+  const ordinary = minimum('该段规定最小行距，又不限制特殊行高。', 500)
+  const makeSample = extra => {
+    const parts = unpack(documentFixture(heading('正文标题') + inherited + ordinary + formula + extra))
+    parts['word/styles.xml'] = new TextEncoder().encode('<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+      + '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>'
+      + '<w:pPr><w:spacing w:line="500" w:lineRule="exact"/></w:pPr>'
+      + '<w:rPr><w:sz w:val="24"/></w:rPr></w:style></w:styles>')
+    return zipSync(parts)
+  }
+  const sample = makeSample('')
+  const extracted = extractTemplateFromInspection(await inspect(sample), '报告样板.docx', sample)
+  assert.equal(extracted.rules.body.paragraph.lineSpacingAtLeast, 25)
+  const output = (await format(documentFixture(paragraph('目标正文。')), [{
+    scope: 'namedStyle', indices: [0], styleName: '报告正文', ...extracted.rules.body,
+  }])).bytes
+  assert.equal((await inspect(output)).paragraphs[0].lineSpacing.rawValue, 500)
+  const conflicting = makeSample(minimum('另一段普通正文明确采用其他行距。', 400))
+  const conflict = extractTemplateFromInspection(await inspect(conflicting), '冲突样板.docx', conflicting)
+  assert.ok(!Object.keys(conflict.rules.body.paragraph ?? {}).some(key => key.startsWith('lineSpacing')))
+  assert.ok(conflict.unresolvedRequirements.includes('正文 · 行距'))
+
+  const localOverride = makeSample(paragraph('另一段也继承同一正文行距。')
+    + minimum('这一段有局部行距覆盖。', 400))
+  const reliable = extractTemplateFromInspection(await inspect(localOverride), '报告样板.docx', localOverride)
+  assert.equal(reliable.rules.body.paragraph.lineSpacingAtLeast, 25)
+  assert.ok(!reliable.unresolvedRequirements.includes('正文 · 行距'))
+})
+
 test('specification tables and heading exceptions can be combined with advanced structural requirements', async () => {
   const specTable = table([
     ['毕业论文排版要求'],
@@ -490,6 +555,29 @@ test('an extracted character indent is applied and verified through the template
   const after = (await inspect(await store.bytes(target.id))).paragraphs[0]
   assert.equal(after.paragraph.firstLineIndent, 0)
   assert.equal(after.paragraph.firstLineIndentChars, undefined)
+})
+
+test('template exact spacing leaves room for displayed equations inside text paragraphs', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'template-equation-spacing-'))
+  t.after(() => rm(root, { recursive:true, force:true }))
+  const store = new DocumentStore(root)
+  const math = '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath>'
+  const displayed = `<m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">${math}</m:oMathPara>`
+  const mixed = fragment => `<w:p><w:r><w:t>The equation is defined as follows.</w:t></w:r>${fragment}</w:p>`
+  const equationTable = `<w:tbl><w:tblPr/><w:tblGrid/><w:tr><w:tc><w:p>${displayed}</w:p></w:tc></w:tr></w:tbl>`
+  const bytes = documentFixture(paragraph('This is a normal body paragraph.') + mixed(math) + mixed(displayed) +
+    `<w:p>${displayed}</w:p>` + paragraph('Equation:') + equationTable)
+  const target = await store.create('公式.docx', bytes)
+  const application = {template:{schemaVersion:2, name:'公式排版', version:1,
+    rules:{body:{font:{size:12}, paragraph:{lineSpacing:21}}}}, skip:[]}
+  const result = await applyLayoutTemplate({store, id:target.id, revision:1, args:{scope:{kind:'document'}}, application, persist:async()=>{}})
+  const saved = await inspect(await store.bytes(target.id))
+  assert.deepEqual(saved.paragraphs.slice(0,3).map(p=>[p.lineSpacing.rule, p.lineSpacing.points, p.font.size]),
+    [['exact',21,12],['exact',21,12],['atLeast',21,12]])
+  assert.equal(saved.paragraphs[3].lineSpacing.rule, (await inspect(bytes)).paragraphs[3].lineSpacing.rule)
+  assert.equal(saved.elements.equations, 4)
+  assert.equal(saved.paragraphs.find(p=>p.text==='Equation:').pagination.keepNext, true)
+  assert.equal(result.results.find(item=>item.id==='body').state, 'addressed')
 })
 
 const mixedSection = '<w:p><w:pPr><w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="0" w:gutter="0"/></w:sectPr></w:pPr><w:r><w:t>横向分节</w:t></w:r></w:p>'
@@ -611,7 +699,7 @@ test('sample extraction and template application keep bilingual abstract and key
   const application = {template,skip:[]}
   const applied = await applyLayoutTemplate({store,id:doc.id,revision:1,args:{scope:{kind:'document'}},application,persist:async()=>{}})
   assert.ok(applied.results.every(rule=>rule.state==='addressed'), JSON.stringify(applied.results))
-  assert.equal(applied.revision,3)
+  assert.equal(applied.revision, 2)
   const final = await inspect(await new DocumentStore(root).bytes(doc.id))
   assert.equal(final.paragraphs[1].font.size,13)
   assert.equal(final.paragraphs[4].font.size,12)
@@ -764,9 +852,11 @@ test('one sample task binds caption list page fields only to unique source capti
   const store=new DocumentStore(root)
   const caption=paragraph('图 1-1：示例结构')
   const front=heading('目录')+heading('插图')+'<w:sdt><w:sdtContent><w:p><w:r><w:t>图 1-1：示例结构</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>19</w:t></w:r></w:p></w:sdtContent></w:sdt>'
-  for(const duplicate of [false,true]) {
+  for(const [duplicate,automatic] of [[false,false],[true,false],[false,true]]) {
     const doc=await store.create('合成稿.docx',documentFixture(front+heading('第一章 绪论')+paragraph('示例正文。')+caption+(duplicate?caption:'')))
-    const application=sampleTemplateApplication({name:'合成样板',omitted:0,rules:{body:{font:{size:12}}}},'按样板排版，更新图表清单页码。')
+    const frontMatterSource = automatic ? await store.saveSampleSource(documentFixture(paragraph('参考样板。'))) : undefined
+    const application=sampleTemplateApplication({name:'合成样板',omitted:0,rules:{body:{font:{size:12}}},frontMatterSource},
+      automatic ? '按样板排版' : '按样板排版，更新图表清单页码。')
     const run=revision=>applyLayoutTemplate({store,id:doc.id,revision,args:{},application,persist:async()=>{}})
     const result=await run(1)
     const item=result.results.find(r=>r.id==='captionListPages')
@@ -775,7 +865,7 @@ test('one sample task binds caption list page fields only to unique source capti
     if(duplicate)assert.doesNotMatch(main,/PAGEREF/u)
     else {
       assert.match(main,/PAGEREF PiCaptionPage\d+ /u)
-      assert.match(main,/>19</u)
+      assert.doesNotMatch(main,/>19</u)
       assert.match(item.reason,/未核验/u)
       assert.equal((await run(result.revision)).revision,result.revision)
     }
@@ -797,7 +887,7 @@ test('a sample restores front section headings without applying chapter styles t
   const extracted = extractTemplateFromInspection(await inspect(sample), '分区标题.docx', sample)
   const rules = Object.fromEntries(sectionIds.map(id => [id, extracted.rules[id]]))
   assert.ok(Object.values(rules).every(rule => rule.font.size === 15 && rule.font.bold && rule.paragraph.alignment === 'Centered'))
-  const source = make(title => richParagraph(title, '<w:outlineLvl w:val="0"/>', '<w:b w:val="0"/><w:sz w:val="22"/>'))
+  const source = make(title => richParagraph(title, '', '<w:b w:val="0"/><w:sz w:val="22"/>'))
   const document = await store.create('去格式文档.docx', source)
   const application = {template:{name:'分区标题',schemaVersion:2,rules},skip:[],fixedScope:{kind:'document'}}
   const run = revision => applyLayoutTemplate({store,id:document.id,revision,args:{},application,persist:async()=>{}})
@@ -805,13 +895,31 @@ test('a sample restores front section headings without applying chapter styles t
   assert.ok(result.results.every(rule => rule.state === 'addressed' && rule.verified === 1))
   const after = (await inspect(await store.bytes(document.id))).paragraphs
   assert.deepEqual(after.filter((_,index) => index < 10 && index % 2 === 0).map(p => [p.text,p.font.size,p.font.bold,p.paragraph.alignment,p.heading]),
-    sectionTitles.map(title => [title,15,true,'Centered',1]))
+    sectionTitles.map(title => [title,15,true,'Centered',0]))
   assert.deepEqual(after.filter((_,index) => index < 10 && index % 2 === 1).map(p => p.text), following)
   assert.equal(after[5].font.size,10)
   assert.equal(after[7].font.size,10)
   assert.equal(after[9].font.size,10)
   assert.notEqual(after.at(-1).font.size,15)
   assert.equal((await run(result.revision)).revision,result.revision)
+})
+
+test('ambiguous front headings and explicit missing targets keep the task open without changing other text', async t => {
+  const { sampleTemplateApplication } = await import('../server/document/templates/sample-template.mjs')
+  const root = await mkdtemp(join(tmpdir(), 'template-missing-targets-'))
+  t.after(() => rm(root, {recursive:true, force:true, maxRetries:5}))
+  const store = new DocumentStore(root)
+  const source = documentFixture(heading('目录') + paragraph('插图') + paragraph('图 1 标题') +
+    paragraph('插图') + paragraph('图 2 标题') + heading('第一章 绪论') + paragraph('一段保留的正文。'))
+  const {id} = await store.create('标题不足.docx', source)
+  const application = sampleTemplateApplication({name:'测试样板',omitted:0,rules:{figureListHeading:{font:{size:15}}}},
+    '按样板排版，副标题改为16磅。')
+  const outcome = await applyLayoutTemplate({store,id,revision:1,args:{},application,persist:async()=>{}})
+  assert.deepEqual(outcome.results.map(({id,state,total})=>[id,state,total]), [
+    ['figureListHeading','needsDecision',2], ['subtitle','needsDecision',0],
+  ])
+  assert.equal(outcome.revision,1)
+  assert.deepEqual(await store.bytes(id),Buffer.from(source))
 })
 
 test('disjoint template styles share a single commit and preserve their individual readback',async t=>{
@@ -830,4 +938,56 @@ test('disjoint template styles share a single commit and preserve their individu
   assert.ok(saved.every(p=>p.style.startsWith('PiStyle')))
   assert.notEqual(saved[0].style,saved[1].style)
   assert.equal((await run(2)).revision,2)
+})
+
+test('cancelling a staged DOCX after a successful change keeps the entire saved revision', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-candidate-cancel-'))
+  t.after(() => rm(root, {recursive:true, force:true}))
+  const store = new DocumentStore(root)
+  const original = documentFixture(paragraph('保留原稿'))
+  const {id} = await store.create('取消测试.docx',original)
+  const controller = new AbortController()
+  const commits = []
+  store.onCommit(commit => commits.push(commit.revision))
+  await assert.rejects(store.stageDocument(id,1,'套版',controller.signal,async candidate => {
+    const change = await candidate.apply(id,1,[{scope:'indices',indices:[0],font:{size:20}}],controller.signal)
+    assert.equal(change.document.revision,2)
+    assert.deepEqual(Buffer.from(await store.bytes(id,1)),Buffer.from(original))
+    controller.abort()
+  }),{name:'AbortError'})
+  assert.deepEqual(commits,[])
+  assert.equal((await store.metadata(id)).revision,1)
+  assert.deepEqual(Buffer.from(await store.bytes(id,1)),Buffer.from(original))
+})
+
+test('template reads and applies back section headings independently of bibliography text', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'back-section-headings-'))
+  t.after(() => rm(root, { recursive:true, force:true }))
+  const store = new DocumentStore(root)
+  const headings = [
+    ['参考文献','referencesHeading'], ['致谢','acknowledgmentsHeading'],
+    ['附录','appendixHeading'], ['攻读硕士学位期间科研情况','researchRecordHeading'],
+  ]
+  const build = formatted => documentFixture(headings.map(([text]) => {
+    const geometry = '<w:outlineLvl w:val="0"/>' + (formatted ? '<w:jc w:val="center"/>' : '')
+    const font = formatted ? '<w:rPr><w:rFonts w:ascii="Arial" w:eastAsia="黑体"/><w:sz w:val="32"/></w:rPr>' : ''
+    return `<w:p><w:pPr>${geometry}</w:pPr><w:r>${font}<w:t>${text}</w:t></w:r></w:p>${paragraph('Section content.')}`
+  }).join(''))
+  const sample = build(true)
+  const { name, rules } = extractTemplateFromInspection(await inspect(sample), '文末标题样板.docx', sample)
+  for (const [,id] of headings) {
+    assert.equal(rules[id]?.font?.size, 16, id)
+    assert.equal(rules[id]?.paragraph?.alignment, 'Centered', id)
+  }
+  assert.notEqual(rules.references?.font?.size, 16)
+  const target = await store.create('待排版.docx', build(false))
+  const application = {template:{schemaVersion:2,name,version:1,rules},skip:[]}
+  const result = await applyLayoutTemplate({store,id:target.id,revision:1,args:{scope:{kind:'document'}},application,persist:async()=>{}})
+  const saved = await inspect(await store.bytes(target.id))
+  for (const [text,id] of headings) {
+    const p=saved.paragraphs.find(p=>p.text===text)
+    assert.equal(p.font.size,16,id)
+    assert.equal(p.paragraph.alignment,'Centered',id)
+    assert.equal(result.results.find(row=>row.id===id).state,'addressed',id)
+  }
 })

@@ -11,6 +11,7 @@ function pump() {
 
 export function runDocumentJob(kind, data, signal) {
   signal?.throwIfAborted()
+  const handlesFormulaSource = kind === 'batch' && data.batch?.kind === 'template-display-math'
   if (waiting.length >= 16) return Promise.reject(Object.assign(new Error('文档计算队列已满，请稍后重试'), { status: 503 }))
   return new Promise((resolve, reject) => {
     let worker, started = false, finished = false
@@ -38,8 +39,13 @@ export function runDocumentJob(kind, data, signal) {
       running++
       try {
         worker = new Worker(new URL('./document-worker.mjs', import.meta.url), {
-          workerData: { kind, data }, execArgv: [],
+          workerData: { kind, data }, execArgv: [], stdout: handlesFormulaSource, stderr: handlesFormulaSource,
         })
+        if (handlesFormulaSource) {
+          // 图形库可能在解析失败时打印原文。它不属于服务日志。
+          worker.stdout.resume()
+          worker.stderr.resume()
+        }
         worker.once('message', ({ error, result }) => {
           void finish(signal?.aborted ? signal.reason : error ? Object.assign(new Error(error.message), error) : null, result)
         })

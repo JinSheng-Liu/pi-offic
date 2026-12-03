@@ -272,9 +272,9 @@ test('full-format Pi task resumes without replaying committed changes', {timeout
   })
   const endpoint=await listen(model)
   t.after(async()=>{if(app)await close(app);await close(model);await rm(root,{recursive:true,force:true})})
-  process.env.PI_DOCX_DATA_DIR=root
-  process.env.OPENAI_API_KEY='full-format-test-placeholder'
-  process.env.PI_API_BASE_URL=endpoint+'/v1'
+  process.env.DOCX_DATA_DIR=root
+  process.env.MODEL_API_KEY='full-format-test-placeholder'
+  process.env.MODEL_BASE_URL=endpoint+'/v1'
   let base
   async function serve(index){
     const {createApiMiddleware}=await import(`../server/api.mjs?fullFormatTest=${index}`)

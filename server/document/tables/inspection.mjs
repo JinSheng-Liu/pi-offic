@@ -47,12 +47,19 @@ export function inspectTables({ mainDocument, documentBody, parts, blockParagrap
       const width=readSingleColumnWidthAt(table,documentBody)
       if(width!==null&&(!indent||attr(indent,'type')==='dxa'))availableWidthTwips=width-Math.max(0,Number(attr(indent,'w')||0))
     }
+    let equationLead
+    if (equationLayout && table.parentNode === documentBody) {
+      let previous = table.previousSibling
+      while (previous && previous.nodeType !== 1) previous = previous.previousSibling
+      const index = paragraphIndices.get(previous)
+      if (index !== undefined && /^\S[^。！？\r\n\t]{0,39}[:：]$/u.test(sdkParagraphs[index].text.trim())) equationLead = index
+    }
     const gridWidthsTwips = children(children(table,'tblGrid')[0],'gridCol').map(column => Number(attr(column,'w') ?? 0))
     const width = children(children(table,'tblPr')[0],'tblW')[0]
     const declaredWidth = {type:attr(width,'type') ?? 'auto',twips:Number(attr(width,'w') ?? 0)}
     return { availableWidthTwips, index, indexSpace:'document.xml body descendant tables in document order', rows: rows.length, columns: Math.max(0, ...rows.map(row => children(row, 'tc').length)),
       gridWidthsTwips, declaredWidth, widthsMatchGrid:matchesGridWidths(rows,gridWidthsTwips,declaredWidth),
-      topLevel: table.parentNode===documentBody, ...(equationLayout&&{equationLayout}), appearance:inspectTableAppearance(table,parts),
+      topLevel: table.parentNode===documentBody, ...(equationLayout&&{equationLayout, equationLead}), appearance:inspectTableAppearance(table,parts),
       layoutRecommendation: databaseTableRecommendation(table,index,paragraphIndices) || analysisTableRecommendation(table,index,paragraphIndices),
       cellDetails: rows.flatMap((row,rowIndex)=>children(row,'tc').map((cell,cellIndex)=>{
         const pr=children(cell,'tcPr')[0]

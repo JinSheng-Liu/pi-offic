@@ -6,7 +6,7 @@ import {paragraphDocument} from '../test/helpers/docx-fixture.mjs'
 import {zipSync,unzipSync} from 'fflate'
 import {format,inspect,compareProtected} from '../server/engine.mjs'
 import {DocumentStore} from '../server/store.mjs'
-const root=await mkdtemp(join(tmpdir(),'pi-deep-audit-'));process.env.PI_DOCX_DATA_DIR=root
+const root=await mkdtemp(join(tmpdir(),'pi-deep-audit-'));process.env.DOCX_DATA_DIR=root
 const findings=[]
 const bytes=paragraphDocument(['目标正文','不应改变的段落'])
 const probe=async(name,fn)=>{try{findings.push({name,...await fn()})}catch(e){findings.push({name,error:e.message})}}

@@ -34,13 +34,23 @@ const marginMm = computed(() => ({
   gutter: twipsToMm(props.rules.page?.margins?.gutter, 0),
 }))
 
+const paperMaxWidthPx = computed(() =>
+  Math.min(isLandscape.value ? 620 : 540, Math.round((960 * pageWidthMm.value) / pageHeightMm.value)),
+)
+
+// 真实 A4 宽度物理缩放（210mm = 595.28pt → 540px ≈ 0.907px/pt）
+const ptToPxScale = computed(() => {
+  const pageWidthPt = (pageWidthMm.value * 72) / 25.4
+  return paperMaxWidthPx.value / pageWidthPt
+})
+
 const sheetStyle = computed(() => {
   const width = pageWidthMm.value
   const height = pageHeightMm.value
   const margin = (mm: number) => `calc(var(--paper-render-width) * ${mm / width})`
   return {
     aspectRatio: `${width} / ${height}`,
-    '--paper-max-width': `${Math.min(isLandscape.value ? 620 : 540, 960 * width / height)}px`,
+    '--paper-max-width': `${paperMaxWidthPx.value}px`,
     '--paper-top': margin(marginMm.value.top),
     '--paper-bottom': margin(marginMm.value.bottom),
     '--paper-left': margin(marginMm.value.left + marginMm.value.gutter),
@@ -62,39 +72,40 @@ function buildTextStyle(role: TextRuleId, defaults: { size: number; bold?: boole
   const rule: TextTemplateRule | undefined = props.rules[role]
   const underline = rule?.font?.underline
   const sizePt = rule?.font?.size ?? defaults.size
-  // 540px 虚拟纸页相对 A4(595pt) 缩放约 0.907x，再略微放大保持屏幕清晰可读
-  const fontSizePx = Number((sizePt * 1.12).toFixed(1))
+  const scale = ptToPxScale.value
+  const fontSizePx = Number((sizePt * scale).toFixed(1))
   const lineHeight =
     rule?.paragraph?.lineSpacing !== undefined
-      ? `${Number((rule.paragraph.lineSpacing * 1.12).toFixed(1))}px`
+      ? `${Number((rule.paragraph.lineSpacing * scale).toFixed(1))}px`
       : rule?.paragraph?.lineSpacingMultiple !== undefined
         ? String(rule.paragraph.lineSpacingMultiple)
         : rule?.paragraph?.lineSpacingAtLeast !== undefined
-          ? `${Math.max(fontSizePx * 1.2, rule.paragraph.lineSpacingAtLeast * 1.12)}px`
-          : '1.55'
-  const indentPx = rule?.paragraph?.firstLineIndentChars !== undefined
-      ? String(rule.paragraph.firstLineIndentChars) + 'em'
+          ? `${Math.max(fontSizePx * 1.18, rule.paragraph.lineSpacingAtLeast * scale).toFixed(1)}px`
+          : '1.5'
+  const indentPx =
+    rule?.paragraph?.firstLineIndentChars !== undefined
+      ? `${rule.paragraph.firstLineIndentChars}em`
       : rule?.paragraph?.firstLineIndent !== undefined
-      ? `${Number((rule.paragraph.firstLineIndent * 1.12).toFixed(1))}px`
-      : '0px'
+        ? `${Number((rule.paragraph.firstLineIndent * scale).toFixed(1))}px`
+        : '0px'
   const marginTop =
     rule?.paragraph?.spaceBefore !== undefined
-      ? `${Number((rule.paragraph.spaceBefore * 1.05).toFixed(1))}px`
+      ? `${Number((rule.paragraph.spaceBefore * scale).toFixed(1))}px`
       : role.startsWith('heading')
-        ? '10px'
+        ? '8px'
         : '0px'
   const marginBottom =
     rule?.paragraph?.spaceAfter !== undefined
-      ? `${Number((rule.paragraph.spaceAfter * 1.05).toFixed(1))}px`
+      ? `${Number((rule.paragraph.spaceAfter * scale).toFixed(1))}px`
       : role === 'body'
         ? '6px'
-        : '5px'
+        : '4px'
 
   return {
     fontFamily: resolveFontFamilyCss(rule?.font?.name, rule?.font?.latinName),
     fontSize: `${fontSizePx}px`,
     fontWeight:
-      rule?.font?.bold === true ? 700 : rule?.font?.bold === false ? 400 : defaults.bold ? 500 : 400,
+      rule?.font?.bold === true ? 700 : rule?.font?.bold === false ? 400 : defaults.bold ? 600 : 400,
     fontStyle: rule?.font?.italic === true ? 'italic' : 'normal',
     color: rule?.font?.color || '#181715',
     textDecorationLine: underline && underline !== 'None' ? 'underline' : 'none',
@@ -104,8 +115,8 @@ function buildTextStyle(role: TextRuleId, defaults: { size: number; bold?: boole
     marginTop,
     marginBottom,
     lineHeight,
-    paddingLeft: rule?.paragraph?.leftIndent ? `${Math.round(rule.paragraph.leftIndent * 1.1)}px` : undefined,
-    paddingRight: rule?.paragraph?.rightIndent ? `${Math.round(rule.paragraph.rightIndent * 1.1)}px` : undefined,
+    paddingLeft: rule?.paragraph?.leftIndent ? `${Math.round(rule.paragraph.leftIndent * scale)}px` : undefined,
+    paddingRight: rule?.paragraph?.rightIndent ? `${Math.round(rule.paragraph.rightIndent * scale)}px` : undefined,
   } as Record<string, string | number | undefined>
 }
 
@@ -118,17 +129,29 @@ const headingPrefix = computed(() => {
 })
 
 const showTitle = computed(() => !props.thumbnail || Boolean(props.rules.title))
-const showSubtitle = computed(() => !props.thumbnail || Boolean(props.rules.subtitle))
+const showSubtitle = computed(() => !props.thumbnail && Boolean(props.rules.subtitle || props.selected === 'subtitle'))
+const showEnglishTitle = computed(() => !props.thumbnail && Boolean(props.rules.englishTitle || props.selected === 'englishTitle'))
 const showTableBlock = computed(() => !props.thumbnail)
-const showFigureCaption = computed(() => !props.thumbnail)
+const showFigureCaption = computed(() => !props.thumbnail && Boolean(props.rules.figureCaption || props.selected === 'figureCaption'))
 const showReferences = computed(() => !props.thumbnail)
 const thesisExamples = [
-  ['chineseAbstract', '本文介绍研究方法，并总结主要结果。'],
-  ['englishAbstract', 'This study describes the method and summarizes the findings.'],
+  ['chineseAbstractHeading', '摘  要', 16, true, 'center'],
+  ['chineseAbstract', '本文围绕文档版式规范与受控排版方法展开说明，验证多层级样式的一致性效果。', 11, false, 'justify'],
+  ['englishAbstractHeading', 'ABSTRACT', 16, true, 'center'],
+  ['englishAbstract', 'This study presents a controllable OOXML typesetting workflow and validates formatting consistency.', 11, false, 'justify'],
+] as const
+const sectionHeadingExamples = [
+  ['contentsHeading', '目  录'],
+  ['figureListHeading', '插图清单'],
+  ['tableListHeading', '表格清单'],
+  ['referencesHeading', '参考文献'],
+  ['acknowledgmentsHeading', '致  谢'],
+  ['appendixHeading', '附  录'],
+  ['researchRecordHeading', '攻读学位期间发表的学术论文与研究成果'],
 ] as const
 const keywordExamples = [
-  { label: 'chineseKeywordLabel', value: 'chineseKeywords', prefix: '关键词：', text: '排版；文档' },
-  { label: 'englishKeywordLabel', value: 'englishKeywords', prefix: 'Keywords:', text: ' typography; documents' },
+  { label: 'chineseKeywordLabel', value: 'chineseKeywords', prefix: '关键词：', text: '版式规范；文档排版' },
+  { label: 'englishKeywordLabel', value: 'englishKeywords', prefix: 'Keywords:', text: ' typesetting; documents' },
 ] as const
 
 function pick(target: TemplateRuleId | 'automation', event: Event) {
@@ -152,30 +175,29 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
       :style="sheetStyle"
       @click="interactive && emit('select', 'page')"
     >
-      <!-- 精确对应真实页边距的辅助虚线框 -->
+      <!-- 克制的页边距虚线参考框（仅选中页面设置时显露柔和边距值） -->
       <div class="preview-margin-guide" aria-hidden="true">
         <div class="margin-guide-rect" />
         <template v-if="interactive && selected === 'page'">
           <div v-if="marginMm.gutter" class="margin-gutter" />
           <span class="margin-tag is-top">上 {{ marginMm.top }}mm</span>
           <span class="margin-tag is-bottom">下 {{ marginMm.bottom }}mm</span>
-          <span class="margin-tag is-left">左 {{ marginMm.left }}mm<template v-if="marginMm.gutter"> + 装订线 {{ marginMm.gutter }}mm</template></span>
+          <span class="margin-tag is-left">左 {{ marginMm.left }}mm</span>
           <span class="margin-tag is-right">右 {{ marginMm.right }}mm</span>
         </template>
       </div>
 
-      <!-- 页眉示例（交互模式下始终可见可点） -->
+      <!-- 页眉 -->
       <div
         v-if="!thumbnail"
         class="preview-header-bar"
         :class="{ 'is-selected': interactive && selected === 'automation' }"
         @click="pick('automation', $event)"
       >
-        <span>页眉区域{{ rules.furniture?.titlePage ? ' · 首页不同' : '' }}{{ rules.furniture?.evenAndOddHeaders ? ' · 奇偶页不同' : '' }}</span>
+        <span>页眉{{ rules.furniture?.titlePage ? ' · 首页不同' : '' }}{{ rules.furniture?.evenAndOddHeaders ? ' · 奇偶页不同' : '' }}</span>
       </div>
 
       <div class="preview-content">
-        <!-- 文档标题 / 副标题（配置或选中时出现） -->
         <div
           v-if="showTitle"
           class="preview-block"
@@ -183,7 +205,7 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
           @click="pick('title', $event)"
         >
           <p :style="buildTextStyle('title', { size: 22, bold: true, align: 'center' })">
-            文序智能排版规范示例文档
+            文序文档排版规范示例
           </p>
         </div>
 
@@ -194,7 +216,18 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
           @click="pick('subtitle', $event)"
         >
           <p :style="buildTextStyle('subtitle', { size: 15, align: 'center' })">
-            2026 年度格式模板实时预览样张
+            2026 年度格式规范实时样张
+          </p>
+        </div>
+
+        <div
+          v-if="showEnglishTitle"
+          class="preview-block"
+          :class="{ 'is-selected': interactive && selected === 'englishTitle' }"
+          @click="pick('englishTitle', $event)"
+        >
+          <p :style="buildTextStyle('englishTitle', { size: 16, bold: true, align: 'center' })">
+            Controllable Document Typesetting Specification
           </p>
         </div>
 
@@ -204,18 +237,37 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
           :class="{ 'is-selected': interactive && selected === 'abstract' }"
           @click="pick('abstract', $event)"
         >
-          <p :style="buildTextStyle('abstract', { size: 11 })">本文介绍样式规范及排版方法，并通过实例核对其应用效果。</p>
+          <p :style="buildTextStyle('abstract', { size: 11 })">本文介绍样式规范及排版方法，并通过示例核对其应用效果。</p>
         </div>
 
-        <template v-for="[role, example] in thesisExamples" :key="role">
-          <div v-if="rules[role] || selected === role" class="preview-block"
-            :class="{ 'is-selected': interactive && selected === role }" @click="pick(role, $event)">
-            <p :style="buildTextStyle(role, { size: 11 })">{{ example }}</p>
+        <template v-for="[role, example, defaultSize, defaultBold, defaultAlign] in thesisExamples" :key="role">
+          <div
+            v-if="rules[role] || selected === role"
+            class="preview-block"
+            :class="{ 'is-selected': interactive && selected === role }"
+            @click="pick(role, $event)"
+          >
+            <p :style="buildTextStyle(role, { size: defaultSize, bold: defaultBold, align: defaultAlign })">{{ example }}</p>
           </div>
         </template>
+
+        <template v-for="[role, example] in sectionHeadingExamples" :key="role">
+          <div
+            v-if="selected === role"
+            class="preview-block"
+            :class="{ 'is-selected': interactive && selected === role }"
+            @click="pick(role, $event)"
+          >
+            <p :style="buildTextStyle(role, { size: 16, bold: true, align: 'center' })">{{ example }}</p>
+          </div>
+        </template>
+
         <template v-for="example in keywordExamples" :key="example.label">
-          <div v-if="rules[example.label] || rules[example.value] || selected === example.label || selected === example.value"
-            class="preview-block" :class="{ 'is-selected': interactive && (selected === example.label || selected === example.value) }">
+          <div
+            v-if="rules[example.label] || rules[example.value] || selected === example.label || selected === example.value"
+            class="preview-block"
+            :class="{ 'is-selected': interactive && (selected === example.label || selected === example.value) }"
+          >
             <p>
               <span :style="buildTextStyle(example.label, { size: 11, bold: true })" @click="pick(example.label, $event)">{{ example.prefix }}</span>
               <span :style="buildTextStyle(example.value, { size: 11 })" @click="pick(example.value, $event)">{{ example.text }}</span>
@@ -223,7 +275,6 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
           </div>
         </template>
 
-        <!-- 一级标题 -->
         <div
           class="preview-block"
           :class="{ 'is-selected': interactive && selected === 'heading1' }"
@@ -234,7 +285,6 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
           </p>
         </div>
 
-        <!-- 二级标题 -->
         <div
           class="preview-block"
           :class="{ 'is-selected': interactive && selected === 'heading2' }"
@@ -245,18 +295,16 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
           </p>
         </div>
 
-        <!-- 正文段落 1 -->
         <div
           class="preview-block"
           :class="{ 'is-selected': interactive && selected === 'body' }"
           @click="pick('body', $event)"
         >
           <p :style="buildTextStyle('body', { size: 12, align: 'justify' })">
-            在日常论文、研究报告与正式公文撰写中，统一中西文字体、字号层级、首行缩进与行距往往耗时费力。将常用规范保存为命名模板后，即可在对话中直接引用并一键受控应用。
+            在论文、研究报告与正式公文撰写中，统一中西文字体、字号层级、首行缩进与行距往往耗时费力。将常用规范保存为模板后，即可在对话中直接引用并一键套用。
           </p>
         </div>
 
-        <!-- 三级标题 -->
         <div
           class="preview-block"
           :class="{ 'is-selected': interactive && selected === 'heading3' }"
@@ -267,31 +315,33 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
           </p>
         </div>
 
-        <div v-if="rules.heading4 || selected === 'heading4'" class="preview-block"
-          :class="{ 'is-selected': interactive && selected === 'heading4' }" @click="pick('heading4', $event)">
+        <div
+          v-if="rules.heading4 || selected === 'heading4'"
+          class="preview-block"
+          :class="{ 'is-selected': interactive && selected === 'heading4' }"
+          @click="pick('heading4', $event)"
+        >
           <p :style="buildTextStyle('heading4', { size: 11, bold: true })">实施步骤与结果验证</p>
         </div>
 
-        <!-- 正文段落 2 -->
         <div
           class="preview-block"
           :class="{ 'is-selected': interactive && selected === 'body' }"
           @click="pick('body', $event)"
         >
           <p :style="buildTextStyle('body', { size: 12, align: 'justify' })">
-            应用模板时系统会自动跳过封面、目录与受保护区域，仅修改不合规的段落属性，并保留可随时撤销的版本快照，保证原文内容与结构完整。
+            在右侧调整字体、行距与段落间距，这里会按 A4 实际比例实时呈现排版效果。
           </p>
         </div>
 
-        <!-- 表格及表题（配置或选中时出现） -->
-        <div v-if="showTableBlock && !thumbnail" class="preview-table-wrap">
+        <div v-if="showTableBlock" class="preview-table-wrap">
           <div
             class="preview-block"
             :class="{ 'is-selected': interactive && selected === 'tableCaption' }"
             @click="pick('tableCaption', $event)"
           >
             <p :style="buildTextStyle('tableCaption', { size: 10.5, bold: true, align: 'center' })">
-              表 1-1 常用文档排版参数对照
+              表 1-1 常用文档样式参数对照
             </p>
           </div>
           <div
@@ -327,25 +377,17 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
           </div>
         </div>
 
-        <!-- 示意插图 + 图题（交互模式下始终可见） -->
-        <div v-if="showFigureCaption" class="preview-figure-wrap">
-          <div class="preview-figure-box" aria-hidden="true">
-            <span class="fig-bar" style="width: 36%" />
-            <span class="fig-bar is-accent" style="width: 58%" />
-            <span class="fig-bar" style="width: 44%" />
-          </div>
-          <div
-            class="preview-block"
-            :class="{ 'is-selected': interactive && selected === 'figureCaption' }"
-            @click="pick('figureCaption', $event)"
-          >
-            <p :style="buildTextStyle('figureCaption', { size: 10.5, align: 'center' })">
-              图 1-1 模板执行与回读核验流程示意图
-            </p>
-          </div>
+        <div
+          v-if="showFigureCaption"
+          class="preview-block preview-fig-caption"
+          :class="{ 'is-selected': interactive && selected === 'figureCaption' }"
+          @click="pick('figureCaption', $event)"
+        >
+          <p :style="buildTextStyle('figureCaption', { size: 10.5, align: 'center' })">
+            图 1-1 文档结构与排版核验示意
+          </p>
         </div>
 
-        <!-- 参考文献（交互模式下始终可见） -->
         <div
           v-if="showReferences"
           class="preview-block preview-ref-block"
@@ -358,7 +400,6 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
         </div>
       </div>
 
-      <!-- 页脚页码预览（交互模式下始终可见可点） -->
       <div
         v-if="!thumbnail || rules.pageNumbers"
         class="preview-footer"
@@ -366,7 +407,7 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
         :style="{ textAlign: alignCssMap[rules.pageNumbers?.alignment || 'Centered'] || 'center' }"
         @click="pick('automation', $event)"
       >
-        <span>{{ rules.pageNumbers ? '— 1 —' : '页脚区域' }}</span>
+        <span>{{ rules.pageNumbers ? '— 1 —' : '页脚' }}</span>
       </div>
     </div>
   </div>
@@ -392,14 +433,15 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
   overflow: hidden;
   background: #ffffff;
   color: #181715;
-  border-radius: 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(17, 17, 20, 0.08);
   font-synthesis: weight style;
   box-shadow:
-    0 12px 36px rgba(20, 20, 19, 0.1),
-    0 2px 8px rgba(20, 20, 19, 0.05);
+    0 1px 2px rgba(17, 17, 20, 0.04),
+    0 10px 28px -10px rgba(17, 17, 20, 0.1);
   display: flex;
   flex-direction: column;
-  transition: padding 0.22s var(--ease-paper), box-shadow 0.2s ease;
+  transition: padding 0.2s var(--ease-paper);
   user-select: none;
 }
 
@@ -409,12 +451,6 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
 
 .preview-sheet.is-interactive {
   cursor: pointer;
-}
-
-.preview-sheet.is-page-selected {
-  box-shadow:
-    0 0 0 2px var(--studio-accent),
-    0 14px 38px rgba(200, 35, 44, 0.12);
 }
 
 .preview-margin-guide {
@@ -427,88 +463,96 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
   position: absolute;
   inset: var(--paper-top) var(--paper-right) var(--paper-bottom) var(--paper-left);
   border: 1px dashed transparent;
-  border-radius: 2px;
   transition:
-    top 0.22s var(--ease-paper),
-    right 0.22s var(--ease-paper),
-    bottom 0.22s var(--ease-paper),
-    left 0.22s var(--ease-paper),
-    border-color 0.18s ease;
+    top 0.2s var(--ease-paper),
+    right 0.2s var(--ease-paper),
+    bottom 0.2s var(--ease-paper),
+    left 0.2s var(--ease-paper),
+    border-color 0.16s ease;
 }
 
 .margin-gutter {
   position: absolute;
   inset: var(--paper-top) auto var(--paper-bottom) var(--paper-gutter-start);
   width: var(--paper-gutter-width);
-  background: rgb(200 35 44 / 8%);
+  background: rgba(17, 17, 20, 0.05);
 }
 
 .preview-sheet.is-interactive .margin-guide-rect {
-  border-color: rgba(20, 20, 19, 0.08);
+  border-color: rgba(17, 17, 20, 0.06);
 }
 
 .preview-sheet.is-page-selected .margin-guide-rect {
-  border-color: rgba(200, 35, 44, 0.45);
-}
-
-.preview-header-bar {
-  position: relative;
-  margin: -10px 0 12px;
-  padding-bottom: 4px;
-  border-bottom: 0.75px solid #e7e4dc;
-  font-size: 9.5px;
-  color: #9e9a90;
-  text-align: right;
-  border-radius: 3px;
-  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
-}
-
-.preview-sheet.is-interactive .preview-header-bar:hover,
-.preview-header-bar.is-selected {
-  color: var(--studio-accent);
-  border-bottom-color: rgba(200, 35, 44, 0.4);
-  background: rgba(200, 35, 44, 0.03);
+  border-color: rgba(17, 17, 20, 0.28);
 }
 
 .margin-tag {
   position: absolute;
   font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--studio-accent);
-  background: rgba(252, 236, 238, 0.94);
-  padding: 1px 6px;
-  border-radius: 999px;
+  font-size: 9px;
+  color: #6e6c68;
+  background: rgba(255, 255, 255, 0.92);
+  padding: 1px 4px;
+  border-radius: 3px;
+  white-space: nowrap;
 }
 
 .margin-tag.is-top { top: 6px; left: 50%; transform: translateX(-50%); }
 .margin-tag.is-bottom { bottom: 6px; left: 50%; transform: translateX(-50%); }
-.margin-tag.is-left { left: 6px; top: 50%; transform: translateY(-50%); }
-.margin-tag.is-right { right: 6px; top: 50%; transform: translateY(-50%); }
+.margin-tag.is-left { left: 5px; top: 50%; transform: translateY(-50%); }
+.margin-tag.is-right { right: 5px; top: 50%; transform: translateY(-50%); }
+
+.preview-header-bar {
+  position: relative;
+  margin: -10px 0 10px;
+  padding-bottom: 3px;
+  border-bottom: 0.75px solid #eceae4;
+  font-size: 8.5px;
+  color: #9e9a90;
+  text-align: right;
+  transition: color 0.14s ease, background 0.14s ease;
+}
+
+.preview-sheet.is-interactive .preview-header-bar:hover,
+.preview-header-bar.is-selected {
+  color: #181715;
+  background: rgba(17, 17, 20, 0.04);
+}
 
 .preview-content {
   position: relative;
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  clip-path: inset(-4px -12px 0 -12px);
 }
 
+/* 极克制的 Notion/飞书风格段落选中反馈：不挤压正文宽度，在页边留白处显示 2px 细指示线 */
 .preview-block {
   position: relative;
-  border-radius: 4px;
-  outline: 1.5px solid transparent;
-  outline-offset: 3px;
-  transition: outline-color 0.15s ease, background 0.15s ease;
+  z-index: 0;
 }
 
-.preview-sheet.is-interactive .preview-block:hover {
-  outline-color: rgba(200, 35, 44, 0.28);
-  background: rgba(200, 35, 44, 0.025);
+.preview-block::before {
+  content: '';
+  position: absolute;
+  inset: -1px -6px -1px -8px;
+  border-radius: 3px;
+  border-left: 2px solid transparent;
+  background: transparent;
+  pointer-events: none;
+  z-index: -1;
+  transition: background 0.14s ease, border-color 0.14s ease;
 }
 
-.preview-block.is-selected {
-  outline-color: var(--studio-accent) !important;
-  background: rgba(200, 35, 44, 0.045) !important;
+.preview-sheet.is-interactive .preview-block:hover::before {
+  background: rgba(17, 17, 20, 0.035);
+}
+
+.preview-block.is-selected::before {
+  background: rgba(184, 58, 46, 0.05);
+  border-left-color: #b83a2e;
 }
 
 .preview-block p {
@@ -517,10 +561,10 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
 }
 
 .preview-table-wrap {
-  margin-top: 12px;
+  margin-top: 10px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .preview-sample-table {
@@ -530,8 +574,8 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
 
 .preview-sample-table th,
 .preview-sample-table td {
-  border: 1px solid #b5b2aa;
-  padding: 4px 8px;
+  border: 1px solid #c4c1b8;
+  padding: 3px 8px;
 }
 
 .preview-sample-table.is-three-line th,
@@ -540,68 +584,40 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
 }
 
 .preview-sample-table.is-three-line thead tr {
-  border-top: 1.8px solid #181715;
-  border-bottom: 1px solid #181715;
+  border-top: 1.5px solid #181715;
+  border-bottom: 0.9px solid #181715;
 }
 
 .preview-sample-table.is-three-line tbody tr:last-child {
-  border-bottom: 1.8px solid #181715;
+  border-bottom: 1.5px solid #181715;
 }
 
-.preview-figure-wrap {
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-}
-
-.preview-figure-box {
-  width: 62%;
-  height: 44px;
-  border-radius: 5px;
-  border: 1px dashed #d6d2c9;
-  background: #f8f7f4;
-  padding: 8px 14px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 5px;
-}
-
-.fig-bar {
-  display: block;
-  height: 4px;
-  border-radius: 2px;
-  background: #d8d4cb;
-}
-
-.fig-bar.is-accent {
-  background: rgba(200, 35, 44, 0.32);
+.preview-fig-caption {
+  margin-top: 8px;
 }
 
 .preview-ref-block {
   margin-top: 10px;
-  padding-top: 8px;
-  border-top: 0.75px dashed #e6e3db;
+  padding-top: 7px;
+  border-top: 0.75px solid #eceae4;
 }
 
 .preview-footer {
   margin-top: auto;
-  padding-top: 16px;
-  font-size: 11px;
-  color: #7c7870;
-  border-radius: 4px;
-  transition: color 0.15s ease, background 0.15s ease;
+  padding-top: 8px;
+  font-size: 9.5px;
+  color: #8c8880;
+  border-radius: 3px;
+  transition: color 0.14s ease, background 0.14s ease;
 }
 
 .preview-sheet.is-interactive .preview-footer:hover,
 .preview-footer.is-selected {
-  color: var(--studio-accent);
-  background: rgba(200, 35, 44, 0.04);
+  color: #181715;
+  background: rgba(17, 17, 20, 0.04);
 }
 
-/* 画廊微缩样张模式（无最小字号放大问题） */
+/* 缩略图模式（供首页文件夹引用模板时使用） */
 .preview-stage.is-thumbnail {
   width: 100%;
   height: 100%;
@@ -612,9 +628,10 @@ function pick(target: TemplateRuleId | 'automation', event: Event) {
 
 .preview-stage.is-thumbnail .preview-sheet {
   --paper-render-width: var(--paper-max-width);
+  border: 0;
   border-radius: 0;
   box-shadow: none;
-  transform: scale(var(--thumb-scale, 0.32));
+  transform: scale(var(--thumb-scale, 0.52));
   transform-origin: top left;
   flex-shrink: 0;
 }

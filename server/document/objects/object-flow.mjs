@@ -3,6 +3,7 @@ import {encodeXml} from '../word-parts.mjs'
 import {W,A,unpack,xml,canonical,compareProtected,problem} from '../package.mjs'
 import {attr,child,children} from '../ooxml-reader.mjs'
 import {readSectionColumns} from '../sections/section-columns.mjs'
+import { ensureChild } from '../ooxml-format.mjs'
 export const WP='http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing'
 const MC='http://schemas.openxmlformats.org/markup-compatibility/2006'
 const direct=(n,ns,name)=>Array.from(n?.childNodes||[]).filter(c=>c.namespaceURI===ns&&c.localName===name)
@@ -251,7 +252,7 @@ function adjustFloatingPicture(bytes,parts,document,anchors,op,signal) {
   return {bytes:zipSync({...parts,'word/document.xml':output}),affected:1,validation}
 }
 
-export function flowObjects(bytes,op,signal) {
+export function flowObjects(bytes,op,signal,{keepPictureWithCaption=false}={}) {
   const parts=unpack(bytes),document=xml(parts['word/document.xml'])
   const anchors=descendants(document,WP,'anchor')
   if(['rightSquare','resizeToWidth','topBottom'].includes(op.objectLayout))return adjustFloatingPicture(bytes,parts,document,anchors,op,signal)
@@ -274,7 +275,15 @@ export function flowObjects(bytes,op,signal) {
       source.parentNode.replaceChild(placeholder,source)
       const added=target.paragraphs.map(p=>p.cloneNode(true)),next=target.before
       for(const p of added)host.parentNode.insertBefore(p,next)
-      undo.push(()=>{for(const p of added)p.parentNode.removeChild(p);placeholder.parentNode.replaceChild(source,placeholder)})
+      const previous = keepPictureWithCaption ? child(host,'pPr')?.cloneNode(true) : undefined
+      const changed = keepPictureWithCaption ? ensureChild(host,'pPr') : undefined
+      if (changed) ensureChild(changed,'keepNext').setAttributeNS(W,'w:val','1')
+      undo.push(()=>{
+        for(const p of added) p.parentNode.removeChild(p)
+        placeholder.parentNode.replaceChild(source,placeholder)
+        if (changed && previous) host.replaceChild(previous,changed)
+        else if (changed) host.removeChild(changed)
+      })
     }
   }
   const serialize=()=>encodeXml(document)

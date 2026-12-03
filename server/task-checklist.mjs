@@ -24,13 +24,14 @@ function requestsTocPageNumbers(request) {
 
 function addHostItems(checklist, request) {
   if (requestsTocPageNumbers(request) && !checklist.items.some(item => item.id === tocPageNumbersId)) {
-    checklist.items.push({ id: tocPageNumbersId, label: tocPageNumbersLabel, state: 'pending' })
+    checklist.items.push({ id: tocPageNumbersId, label: tocPageNumbersLabel, host: true, state: 'blocked', reason: tocPageNumbersReason })
   }
   return checklist
 }
 
 export function createChecklist(request){
-  const requiresPlan=!/不(?:要|需要).*修改|只.*(?:分析|检查|解释)/.test(request)&&/(?:排版|整理|统一|修改|设置|规范)/.test(request)
+  const requiresPlan = !/^(?:请\s*)?(?:读取|查看|只(?:分析|检查|解释))/.test(request.trim())
+    && /(?:排版|校排|整理|统一|修改|改成|改为|设为|设置|规范|调整|对齐|居中|加粗|缩进|行距|着色|编号|转换|生成|更新|应用)/.test(request)
   return addHostItems({schemaVersion:2,requiresPlan,items:[],continuations:0,stopReason:null}, request)
 }
 
@@ -85,48 +86,22 @@ export function updateChecklist(checklist,items,currentRevision,evidence=[],host
   return checklist
 }
 
-export async function runToTaskBoundary({prompt,request,checklist,revision,revalidate,hasCommits,signal,persist,maxContinuations=12,stopReason,canContinue,verifiedProgress}){
-  let message=request,stagnant=0
-  const seen=new Set(verifiedProgress?.() ?? [])
-  for(;;){
-    signal?.throwIfAborted()
-    await prompt(message)
-    signal?.throwIfAborted()
-    const currentRevision=await revision()
-    await refreshChecklistEvidence(checklist,currentRevision,revalidate)
-    signal?.throwIfAborted()
-    checklist.items = checklist.items.map(currentChecklistItem).filter(Boolean)
-    const pageNumbers = checklist.items.find(item => item.id === tocPageNumbersId)
-    if (pageNumbers) Object.assign(pageNumbers, { state: 'awaitingVerification', revision: currentRevision, reason: tocPageNumbersReason })
-    const waiting=new Set(checklist.items.filter(i=>i.state==='needsDecision').map(i=>i.id))
-    const pending=checklist.items.filter(i=>['pending','awaitingVerification'].includes(i.state) &&
-      i.id !== tocPageNumbersId && !(i.dependsOn??[]).some(id=>waiting.has(id)))
-    const missing=(checklist.requiresPlan||hasCommits())&&!checklist.items.length
-    const stopped=stopReason?.()
-    if (!pending.length && !missing) {
-      if (checklist.items.some(item=>item.state==='blocked')) checklist.stopReason='blocked'
-      else if (waiting.size) checklist.stopReason='needs-decision'
-      else if (pageNumbers) checklist.stopReason='awaiting-download'
-      else checklist.stopReason='scope-addressed'
-      await persist()
-      return
-    }
-    if(stopped){checklist.stopReason=stopped;await persist();return}
-    if(canContinue?.()===false){checklist.stopReason='locked-scope-pending';await persist();return}
-    // Count new verified coverage, not new IDs, revisions or repeated writes.
-    const keys=[...checklist.items.filter(i=>i.host).map(i=>`host:${JSON.stringify([i.id,i.state,i.proof?.passed??null])}`),
-      ...(verifiedProgress?.(currentRevision) ?? [])]
-    const advanced=keys.some(key=>!seen.has(key))
-    for(const key of keys)seen.add(key)
-    stagnant=checklist.continuations===0||advanced?0:stagnant+1
-    if(stagnant>=1||checklist.continuations>=maxContinuations){
-      checklist.stopReason=stagnant>=1?'no-progress':'continuation-limit';await persist();return
-    }
-    checklist.continuations++
-    await persist()
-    const remaining = pending.map(({id,label,reason})=>({id,label,reason:reason?.slice(0,120)})).slice(0,12)
-    message=`[宿主任务检查：原需求尚未处理完，继续同一任务。当前版本 ${currentRevision}。${missing?'普通校排请用 update_task_checklist 登记原需求的独立项目。':`待处理 ${pending.length} 项：${JSON.stringify(remaining)}。`}调用 read_task_request 读取原要求或分页查询清单。只处理剩余要求，不重复已提交操作。关闭任务项需当前版本、实际目标和证据。未检查不能标受阻。]`
-  }
+export async function runToTaskBoundary({prompt,request,checklist,revision,revalidate,hasCommits,signal,persist,stopReason}) {
+  signal?.throwIfAborted()
+  await prompt(request)
+  signal?.throwIfAborted()
+  const currentRevision = await revision()
+  await refreshChecklistEvidence(checklist,currentRevision,revalidate)
+  signal?.throwIfAborted()
+  checklist.items = checklist.items.map(currentChecklistItem).filter(Boolean)
+  const unresolved = checklist.items.filter(item => !['addressed','notApplicable'].includes(item.state))
+  const missing = (checklist.requiresPlan || hasCommits()) && !checklist.items.length
+  if (unresolved.some(item => item.state === 'needsDecision')) checklist.stopReason = 'needs-decision'
+  else if (unresolved.some(item => ['pending','awaitingVerification'].includes(item.state)) || missing)
+    checklist.stopReason = stopReason?.() || 'scope-pending'
+  else if (unresolved.length) checklist.stopReason = 'blocked'
+  else checklist.stopReason = 'scope-addressed'
+  await persist()
 }
 
 export async function refreshChecklistEvidence(checklist, revision, revalidate) {

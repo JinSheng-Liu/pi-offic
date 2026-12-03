@@ -24,6 +24,10 @@ export const templateRuleLabels = {
   figureCaption: '图题',
   tableCaption: '表题',
   references: '参考文献正文',
+  referencesHeading: '参考文献标题',
+  acknowledgmentsHeading: '致谢标题',
+  appendixHeading: '附录标题',
+  researchRecordHeading: '科研成果标题',
   numbering: '标题自动编号',
   toc: '更新原生目录',
   furniture: '分节页眉页脚',
@@ -47,7 +51,8 @@ export type TextRuleId = Exclude<TemplateRuleId, 'page' | StructureRuleId>
 export const templateRuleIds = Object.keys(templateRuleLabels) as TemplateRuleId[]
 export const textRuleIds = templateRuleIds.filter((id): id is TextRuleId =>
   id !== 'page' && !structureRuleIds.some(rule => rule === id))
-export const sectionHeadingRuleIds = ['chineseAbstractHeading', 'englishAbstractHeading', 'contentsHeading', 'figureListHeading', 'tableListHeading'] as const
+export const sectionHeadingRuleIds = ['chineseAbstractHeading', 'englishAbstractHeading', 'contentsHeading', 'figureListHeading', 'tableListHeading',
+  'referencesHeading', 'acknowledgmentsHeading', 'appendixHeading', 'researchRecordHeading'] as const
 export const isSectionHeadingRule = (id: string) => sectionHeadingRuleIds.some(key => key === id)
 export const confirmableRoles = ['body', 'heading1', 'heading2', 'heading3', 'heading4', 'title', 'subtitle'] as const
 export type ConfirmableRole = typeof confirmableRoles[number]

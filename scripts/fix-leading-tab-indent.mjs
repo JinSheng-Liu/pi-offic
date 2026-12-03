@@ -5,7 +5,7 @@ import {DocumentStore} from '../server/store.mjs'
 import {format,inspect,unpack,digest} from '../server/engine.mjs'
 const id=process.argv[2]
 assert.ok(id,'用法：node scripts/fix-leading-tab-indent.mjs <document-id>')
-const store=new DocumentStore(process.env.PI_DOCX_DATA_DIR || 'data/documents')
+const store=new DocumentStore(process.env.DOCX_DATA_DIR || 'data/documents')
 const metadata=await store.metadata(id)
 const source=await store.bytes(id,metadata.revision)
 const body=readOoxmlDocument(source)

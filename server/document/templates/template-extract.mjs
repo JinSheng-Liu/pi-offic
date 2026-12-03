@@ -76,9 +76,14 @@ export function extractTemplateFromInspection(inspected, sourceName = '', bytes,
       ? `样板该区域出现 ${sizes.slice(0, 8).join('、')} 磅${sizes.length > 8 ? '等多种字号' : ''}，未自动选取多数值。请明确要求的字号。`
       : '样板该区域没有完整、统一的字号依据；请明确要求的字号。'
   }
+  const bodyLineGap = '正文 · 行距'
+  const bodyLineIssue = issues.slice(0, sampleIssueCount).find(issue => issue.target === bodyLineGap)
+  const hasBodyLine = ['lineSpacing', 'lineSpacingAtLeast', 'lineSpacingMultiple']
+    .some(key => rules.body?.paragraph?.[key] !== undefined)
+  if (bodyLineIssue && !hasBodyLine) requirementDetails[bodyLineGap] = bodyLineIssue.reason
   if (structureGaps.length) {
     requirementDetails[structureGaps[0]] = linkedToc
-      ? '样板含链接域目录。' + linkedToc.reason + ' 可以独立核验目标文稿现有目录的实际页码。'
+      ? '样板含链接域目录。' + linkedToc.reason + ' 将核验目标文稿目录及其书签。'
       : (inspected.tocs?.length ? '样板含原生目录，但级数或来源开关超出支持范围，未生成目录规则。'
         : '识别到目录区域，但没有可验证的原生目录域或受支持的链接域规则；不从显示文字猜测目录规则。')
   }
@@ -103,7 +108,7 @@ export function extractTemplateFromInspection(inspected, sourceName = '', bytes,
     issues,
     requirementDetails,
     ...(linkedToc?.reason && {unusableLinkedDirectory:true}),
-    unresolvedRequirements: [...new Set([...coreTypographyGaps, ...structureGaps, ...issues.slice(sampleIssueCount)
+    unresolvedRequirements: [...new Set([...coreTypographyGaps, ...structureGaps, ...(bodyLineIssue && !hasBodyLine ? [bodyLineGap] : []), ...issues.slice(sampleIssueCount)
       .filter(issue => issue.state !== 'source').map(issue => issue.target.slice(0, 120))])].slice(0, 16),
     detectedCounts: Object.fromEntries(textRuleIds.map(id => [id, buckets[id].length])),
   }

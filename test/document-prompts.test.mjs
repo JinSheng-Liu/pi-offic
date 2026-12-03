@@ -53,9 +53,9 @@ test('the live chat boundary separates host instructions and produces equivalent
   }).listen(0,'127.0.0.1')
   t.after(async()=>{ if(app)await close(app); await close(model); await rm(root,{recursive:true,force:true}) })
   await once(model,'listening')
-  process.env.PI_DOCX_DATA_DIR = root
-  process.env.OPENAI_API_KEY = 'local-test'
-  process.env.PI_API_BASE_URL = `http://127.0.0.1:${model.address().port}/v1`
+  process.env.DOCX_DATA_DIR = root
+  process.env.MODEL_API_KEY = 'local-test'
+  process.env.MODEL_BASE_URL = `http://127.0.0.1:${model.address().port}/v1`
   const {startServer} = await import('../server/api.mjs')
   app = startServer({port:0,staticRoot:null})
   await once(app,'listening')
@@ -123,7 +123,7 @@ test('the live chat boundary separates host instructions and produces equivalent
   const selection={index:1,paragraph:'保留正文',text:'正文'}
   const selected=await replay(source,{request:'把选中文字加粗',wireRequest:'[当前编辑器选区提示：选中文字“正文”。若明确针对全文，则按全文执行。]\n把选中文字加粗',selection,
     actions:[{name:'apply_local_format',args:{revision:1}}]})
-  assert(selected.first.includes('apply_local_format'))
+  assert.equal(selected.calls,0)
   assert.equal(selected.result.state,'complete')
 
   const fitRequest='只把第1张表格适配到所在节版心内，保持列宽比例，其他表格不改。'
@@ -139,7 +139,7 @@ test('the live chat boundary separates host instructions and produces equivalent
   assert.equal(fitted.result.checklist.items[0].proof.passed,true)
   assert(sameDocumentParts(fitted.saved,expected))
   assert(fitted.history.messages.some(entry=>entry.role==='user'&&entry.text===fitRequest))
-  assert(fitted.history.messages.some(entry=>entry.role==='assistant'&&entry.text.includes('保存稿回读')))
+  assert(fitted.history.messages.some(entry=>entry.role==='assistant'&&entry.text.includes('已保存')))
   const repeat=await replay(fitted.saved,{request:fitRequest,actions:[]})
   assert.equal(repeat.result.state,'complete')
   assert.equal(repeat.result.committedRevisions.length,0)

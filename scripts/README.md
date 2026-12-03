@@ -21,7 +21,7 @@
 本地论文回归只读取 `sample-01-clean.docx` 至 `sample-03-clean.docx`，用 SHA-256 锁定已核对样本。它按固定角色规则和已确认的分节范围走真实 Worker，检查写入前的结构状态、最终属性和保真，并将测试 DOCX 及 `compatibility.json` 写到 `output/user-thesis-test/compatibility-*`。回归通过包括可预期的安全阻塞，不等于三份论文全部达标；不验证模型自主划分分节或实际页码。不要提交本地论文或导出稿。
 
 
-浏览器预览检查需要 Playwright Core 和 Chromium。可以用 `PI_PLAYWRIGHT_CORE` 指定模块（Windows 绝对路径使用 `file:` URL），用 `PI_CHROME` 指定本机 Chrome。脚本只用内生合成稿，通过隔离 API 保存后读取指定修订，测量实际浏览器显示并校验下载字节；不用生产模型、不保存截图、不读取正式工作区。
+浏览器预览检查需要 Playwright Core 和 Chromium。可以用 `PLAYWRIGHT_CORE_PATH` 指定模块（Windows 绝对路径使用 `file:` URL），用 `CHROME_PATH` 指定本机 Chrome。脚本只用内生合成稿，通过隔离 API 保存后读取指定修订，测量实际浏览器显示并校验下载字节；不用生产模型、不保存截图、不读取正式工作区。
 
 其余脚本是按需运行的浏览器检查、故障复现和历史诊断，不是全量回归的入口。`*-live.mjs` 和模型连接诊断可能调用配置的模型或依赖隔离服务；`*-real.mjs`、历史重放和修复脚本可能读取特定文档或前置产物。不要把它们批量运行，也不要用正常工作区作为测试输入。参见 [验证指南](../docs/verification.md) 和 [测试工作区说明](../docs/test-workspace-isolation.md)。
 

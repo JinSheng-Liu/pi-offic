@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -14,6 +16,31 @@ test('the workspace lock rejects a second owner and is reusable after close', as
     finally { release() }
     acquireWorkspaceLock(root)()
   } finally { await rm(root, { recursive:true,force:true }) }
+})
+
+test('the native workspace lock survives until its owner process is terminated', { timeout: 10000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-lock-process-'))
+  const moduleUrl = new URL('../server/workspace-lock.mjs', import.meta.url).href
+  const program = [
+    'const { acquireWorkspaceLock } = await import(process.argv[1])',
+    'acquireWorkspaceLock(process.argv[2])',
+    "console.log('locked')",
+    'setInterval(() => {}, 1000)',
+  ].join(';')
+  const owner = spawn(process.execPath, ['--input-type=module', '-e', program, moduleUrl, root], { windowsHide: true })
+  const exited = once(owner, 'exit')
+  try {
+    const ready = once(owner.stdout, 'data').then(([message]) => assert.equal(message.toString().trim(), 'locked'))
+    await Promise.race([ready, exited.then(() => { throw new Error('锁持有进程提前退出') })])
+    assert.throws(() => acquireWorkspaceLock(root), /另一实例/u)
+    owner.kill('SIGKILL')
+    await exited
+    acquireWorkspaceLock(root)()
+  } finally {
+    if (owner.exitCode === null && owner.signalCode === null) owner.kill('SIGKILL')
+    await exited
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
 })
 
 test('sample cleanup preserves the library, resumable tasks and recent uploads', async () => {

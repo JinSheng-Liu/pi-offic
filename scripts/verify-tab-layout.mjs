@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {format,inspect} from '../server/engine.mjs'
 import {unpack,xml,W,canonical,digest} from '../server/document/package.mjs'
 import {DocumentStore} from '../server/store.mjs'
-const store=new DocumentStore(process.env.PI_DOCX_DATA_DIR || 'data/documents')
+const store=new DocumentStore(process.env.DOCX_DATA_DIR || 'data/documents')
 const [reportId,thesisId]=process.argv.slice(2)
 assert.ok(reportId && thesisId,'用法：node scripts/verify-tab-layout.mjs <report-id> <thesis-id>')
 const output='output/tab-layout-verification';await mkdir(output,{recursive:true});const reports=[]

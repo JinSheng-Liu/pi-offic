@@ -1,4 +1,4 @@
-import { unpack, xml, W, problem } from './package.mjs'
+import { unpack, xml, W, M, problem } from './package.mjs'
 import { createListMarkerReader } from './directory/list-markers.mjs'
 
 export const children = node => Array.from(node?.childNodes || []).filter(n => n.nodeType === 1)
@@ -201,12 +201,17 @@ export function readOoxmlDocument(bytes, { resolveListMarkers = false } = {}) {
         cellIndex: children(row).filter(n => n.localName === 'tc').indexOf(cell), parentRow: { isHeader: Boolean(header) && enabled(attr(header)) },
         width: attr(width, 'type') === 'dxa' ? Number(attr(width, 'w')) / 20 : 0, text: textOf(cell) })
     }
+    const hasDisplayEquation = node.getElementsByTagNameNS(M, 'oMathPara').length > 0
     return { nodeId: `body-${index}`, styleId, styleName: attr(child(definitions.get(styleId), 'name')) || styleId,
       defaultParagraphStyleSize: styleId === defaultStyle ? fontOf(style.r).size : undefined,
       inheritsParagraphStyleSize: runs.some(({value:{rPr}}) => rPr.sz === undefined && styleProperties(rPr.rStyle?.val).r.sz === undefined),
       styleEmphasis: { bold: fontOf(baseR).bold, italic: fontOf(baseR).italic }, generatedToc,
       text, runs, font: commonFont(runs, fontOf(markR)), p: { pPr: direct }, effectivePPr: effective, effectiveMarkFonts: markR.rFonts || {},
       ...format, format, tableNestingLevel, parentTableCell: cellCache.get(cell),
+      hasDisplayEquation,
+      hasLayoutObject: Boolean(hasDisplayEquation ||
+        node.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing', 'anchor').length ||
+        node.getElementsByTagNameNS(W, 'object').length || node.getElementsByTagNameNS(W, 'pict').length),
       inlinePictures: [...node.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing', 'inline')],
       listMarker: generatedToc ? undefined : readMarker?.(effective.numPr) }
   })

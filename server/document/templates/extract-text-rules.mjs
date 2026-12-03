@@ -60,12 +60,53 @@ function validNumber(value, min, max, round) {
   if (typeof value === 'number' && value >= min && value <= max) return round(value)
 }
 
+function lineRule(line) {
+  if (line?.rule === 'auto') {
+    const value = validNumber(line.multiple, 1, 10, roundLineMultiple)
+    if (value !== undefined) return { key: 'lineSpacingMultiple', value }
+  }
+  if (['exact', 'atLeast'].includes(line?.rule)) {
+    const value = validNumber(line.points, 0.05, 720, roundTwipPt)
+    if (value !== undefined) return { key: line.rule === 'exact' ? 'lineSpacing' : 'lineSpacingAtLeast', value }
+  }
+}
+
+function inheritedBodyLine(rows) {
+  const isDirect = ({ spacing }) => spacing?.direct?.line != null || spacing?.direct?.rule != null
+  const inherited = rows.filter(row => row.spacing?.direct && !isDirect(row))
+  const baseline = inherited[0]?.rule
+  if (!baseline || inherited.some(({rule}) => rule?.key !== baseline.key || rule.value !== baseline.value)) return
+  const compatible = rule => rule?.value === baseline.value &&
+    (rule.key === baseline.key || rule.key !== 'lineSpacingMultiple' && baseline.key !== 'lineSpacingMultiple')
+  const matching = rows.filter(({rule}) => compatible(rule))
+  // 局部覆盖不能抹去经过普通正文反复验证的继承样式。
+  if (matching.length < rows.length && (inherited.length < 2 || matching.length * 4 < rows.length * 3 ||
+      rows.some(row => !compatible(row.rule) && !isDirect(row)))) return
+  return matching.some(({rule}) => rule.key === 'lineSpacingAtLeast')
+    ? {key: 'lineSpacingAtLeast', value: baseline.value}
+    : baseline
+}
+
+function dominantPointIndent(values) {
+  if (values.some(value => value?.firstLineIndentChars !== undefined)) return
+  const points = values.flatMap(value => value?.firstLineIndent === undefined ? [] : [value.firstLineIndent]).sort((a,b) => a-b)
+  const center = samples => (samples[Math.floor((samples.length - 1)/2)] + samples[Math.floor(samples.length/2)])/2
+  if (points.length < 3) return
+  const median = center(points)
+  const supported = points.filter(value => Math.abs(value - median) <= 1.25)
+  // 吸收手工对齐造成的小偏差；不把两种明显不同的正文版式混合。
+  if (supported.length >= 3 && supported.length * 3 >= values.length * 2) {
+    return {firstLineIndent:roundTwipPt(center(supported))}
+  }
+}
+
 export function extractTextRule(id, paragraphs, issues) {
   if (!paragraphs.length) return undefined
   const title = templateRuleLabels[id]
   const mixed = []
   const unsupported = []
   function common(label, values) {
+    if (!values.length) return
     const distinct = new Set(values.map(value => JSON.stringify(value)))
     if (distinct.size === 1) return values[0]
     mixed.push(label)
@@ -117,7 +158,8 @@ export function extractTextRule(id, paragraphs, issues) {
     }))
     if (value !== undefined) paragraph[key] = value
   }
-  const firstIndent = common('首行缩进', paragraphs.map(p => {
+  const ordinaryBody = id === 'body' ? paragraphs.filter(p => !p.hasLayoutObject && !p.inlinePictureCount) : paragraphs
+  const indentValues = ordinaryBody.filter(p => id !== 'body' || !/^[\t　 ]/u.test(p.text ?? '')).map(p => {
     const chars = p.paragraph?.firstLineIndentChars
     if (chars !== undefined) {
       const value = validNumber(chars, -100, 100, amount => Math.round(amount * 100) / 100)
@@ -125,25 +167,26 @@ export function extractTextRule(id, paragraphs, issues) {
     }
     const value = validNumber(p.paragraph?.firstLineIndent, -720, 720, roundTwipPt)
     return value === undefined ? undefined : { firstLineIndent: value }
-  }))
+  })
+  const firstIndent = id === 'body' && dominantPointIndent(indentValues) || common('首行缩进', indentValues)
   Object.assign(paragraph, firstIndent)
   for (const [key, label] of Object.entries(paginationFields)) {
     const value = common(label, paragraphs.map(p => typeof p.pagination?.[key] === 'boolean' ? p.pagination[key] : undefined))
     if (value !== undefined) paragraph[key] = value
   }
-  const lineMode = common('行距', paragraphs.map(p => {
-    const line = p.lineSpacing
-    if (line?.rule === 'auto') {
-      const value = validNumber(line.multiple, 1, 10, roundLineMultiple)
-      if (value !== undefined) return { key: 'lineSpacingMultiple', value }
-    }
-    if (['exact', 'atLeast'].includes(line?.rule)) {
-      const value = validNumber(line.points, 0.05, 720, roundTwipPt)
-      if (value !== undefined) return { key: line.rule === 'exact' ? 'lineSpacing' : 'lineSpacingAtLeast', value }
-    }
-    if (line?.rule && line.rule !== 'unspecified') unsupported.push('行距')
-  }))
-  if (lineMode && !unsupported.length) paragraph[lineMode.key] = lineMode.value
+  const rows = ordinaryBody
+    .map(p => ({spacing: p.lineSpacing, rule: lineRule(p.lineSpacing)}))
+  const distinctLines = new Set(rows.map(({rule}) => JSON.stringify(rule)))
+  const lineMode = distinctLines.size === 1 ? rows[0].rule : id === 'body' ? inheritedBodyLine(rows) : undefined
+  const unsupportedLine = rows.some(({spacing, rule}) => !rule && spacing?.rule && spacing.rule !== 'unspecified')
+  if (lineMode) paragraph[lineMode.key] = lineMode.value
+  else if (id === 'body' && (distinctLines.size > 1 || unsupportedLine)) {
+    appendIssue(issues, title + ' · 行距', distinctLines.size > 1 ? 'mixed' : 'unavailable',
+      '样板正文行距未形成可靠规则，保留目标文稿的原行距。')
+  } else {
+    if (distinctLines.size > 1) mixed.push('行距')
+    if (unsupportedLine) unsupported.push('行距')
+  }
 
   if (mixed.length) appendIssue(issues, title + '样式', 'mixed', `${mixed.join('、')}不一致，应用时沿用目标文稿对应设置。`)
   if (unsupported.length) appendIssue(issues, title + '行距', 'unavailable', '样板的部分行距超出模板支持范围，应用时沿用目标文稿行距。')

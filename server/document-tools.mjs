@@ -4,8 +4,9 @@ import { executeNativeToc } from './document/structure-operations.mjs'
 import { sectionNumberFormats } from './document/sections/section-page-numbers.mjs'
 import { hasNativeToc } from './document/directory/toc-layout.mjs'
 import { updateChecklist } from './task-checklist.mjs'
+import { inspectionRequest } from './document/tasks/task-reads.mjs'
 import { auditPlanInspection } from './document/tasks/plan-audit.mjs'
-import { executeFormatPlan, assertBatchValues } from './document/tasks/format-plan.mjs'
+import { commitFormatPlan, assertBatchValues } from './document/tasks/format-plan.mjs'
 import { assertFormatBindings, boundFormatSteps } from './document/tasks/format-checklist.mjs'
 import { auditFrontMatter } from './document/front-matter/front-matter-audit.mjs'
 import { taskChecklistPage } from './task-coordinator.mjs'
@@ -15,7 +16,7 @@ import { Type } from '@earendil-works/pi-ai'
 import { problem } from './engine.mjs'
 import { validateOperations } from './document/rules.mjs'
 import { projectInspection } from './document/tasks/skill-routing.mjs'
-import { applyLayoutTemplate, templateChecklist } from './document/templates/layout-template.mjs'
+import { applyTaskTemplate } from './document/templates/layout-template.mjs'
 import { fullFormatRoles } from './document/tasks/full-format.mjs'
 import { columnLimits } from './document/sections/section-columns.mjs'
 import { noteKinds, noteFontKeys, noteParagraphKeys, noteIdPattern, noteTextLimit } from './document/objects/note-format.mjs'
@@ -50,7 +51,7 @@ export function createDocumentToolFactory({
   taskPlans,
   planListeners
 }) {
-  function makeTools(id, skills, readInspection) {
+  function makeTools(id, getSkills, readInspection) {
     const documentTools = [
       nativeNumberingTool(store, id),
       { name: 'audit_numbering', label: '检查编号', description: '只读检查当前文档标题的手工/原生编号、图表题注与公式状态；不创建版本，不代表显示验收。标题与正文混排的条款仍须用inspect_document定点读取。',
@@ -73,8 +74,8 @@ export function createDocumentToolFactory({
       })),
       { name: 'load_document_skill', label: '加载排版技能', description: '读取已注册的中文排版技能。传 section=cases 按需读取对应操作案例。',
         parameters: Type.Object({ name: Type.String(), section: Type.Optional(Type.Literal('cases')) }, { additionalProperties: false }), execute: async (_call, args) => {
-          const skill = skills.find(s => s.name === args.name)
-          if (!skill) throw problem('未知技能，请使用系统提示中的技能名称')
+          const skill = getSkills().find(s => s.name === args.name)
+          if (!skill) throw problem('未知技能，请使用当前任务提供的技能名称')
           if (args.section === 'cases') {
             try {
               const content = await readFile(join(skill.baseDir, 'references', 'cases.md'), 'utf8')
@@ -84,19 +85,19 @@ export function createDocumentToolFactory({
               throw problem('该技能暂无独立案例，请读取技能正文的案例与失败边界。', 404)
             }
           }
-          if(['docx-formatting','docx-validation'].includes(skill.name))return textResult({name:skill.name,alreadyInSystemPrompt:true,note:'该公共技能已常驻系统指令，无需重复加载。'})
           return textResult({ name: skill.name, content: await readFile(join(skill.baseDir, 'SKILL.md'), 'utf8') })
         } },
-      { name: 'inspect_document', label: '读取文档结构', description: '按条数和字节分页。summary 返回统计与技能建议；paragraphs 返回段落索引，indices 定点读取格式。tables 是表格摘要；tableRows/tableCells 需要 tableIndex，返回行/单元格属性；cells 返回单元格文本与段落索引。pageNumbers 可独立分页。按 nextOffset 或 remainingIndices 继续读取，不把裁剪结果当完整格式。',
+      { name: 'inspect_document', label: '读取文档结构', description: '不传参数只返回概况。按清单选择视图；summary 返回统计与技能建议；paragraphs 返回段落索引，query 按原文关键词或短语搜索段落，indices 一次读取多段目标格式。query 与 indices 不能同传。tables 是表格摘要；tableRows/tableCells 需要 tableIndex，返回行/单元格属性；cells 返回单元格文本与段落索引。pageNumbers 可独立分页。按 nextOffset 或 remainingIndices 继续读取，不把裁剪结果当完整格式。',
         parameters: Type.Object({
           detail: Type.Optional(Type.Union([Type.Literal('structure'), Type.Literal('formatting')])),
           view: Type.Optional(Type.Union(['summary','paragraphs','tables','tableRows','tableCells','cells','floatingObjects','sections','pageNumbers','captions','figures','captionTables','notes'].map(v => Type.Literal(v)))),
           tableIndex: Type.Optional(Type.Integer({ minimum: 0 })),
+          query: Type.Optional(Type.String({ minLength: 1, maxLength: 120, pattern: '\\S' })),
           offset: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 80 })),
           indices: Type.Optional(Type.Array(Type.Integer({ minimum: 0 }), { minItems: 1, maxItems: 80 })),
         }, { additionalProperties: false }), execute: async (_call, args) => {
           const meta = await store.metadata(id), bytes = await store.bytes(id,meta.revision)
-          return textResult({ revision: meta.revision, name: meta.name, ...projectInspection(await readInspection(bytes), {...args,request:taskChecklists.get(id)?.authorizationText}) })
+          return textResult({ revision: meta.revision, name: meta.name, ...projectInspection(await readInspection(bytes), {...inspectionRequest(args),request:taskChecklists.get(id)?.authorizationText}) })
         } },
       { name: 'analyze_formatting', label: '分析格式', description: '比较指定正文、标题或全文的格式一致性。',
         parameters: Type.Object({ scope: Type.Union([Type.Literal('body'), Type.Literal('headings'), Type.Literal('all')]),
@@ -240,23 +241,11 @@ export function createDocumentToolFactory({
       objectIndices:Type.Array(Type.Integer({minimum:0}),{minItems:1,maxItems:1}),objectLayout:Type.Literal('topBottom'),
       expectedName:Type.String({minLength:1,maxLength:160}),
     },{additionalProperties:false,description:'具名浮动图片的上下型环绕；只改环绕，保留锚点、定位和尺寸。'}))
-    documentTools.push({ name:'apply_local_format',label:'应用指定局部格式',description:'只应用宿主按本次用户原文锁定的对象和格式。已符合时只回读，不修改。',executionMode:'sequential',
-      parameters:Type.Object({revision:Type.Integer({minimum:1})},{additionalProperties:false}),
-      async execute(_call,{revision},signal){
-        const active=taskChecklists.get(id), requirement=active?.local
-        if(!requirement?.operation || active.resumeReadOnly) throw problem('局部目标或格式未获授权，未修改。',422)
-        const before=await active.verifyLocal(revision)
-        if(before.passed) return textResult({revision,affected:0,writeOutcome:'already-satisfied',proof:before})
-        signal?.throwIfAborted()
-        const result=await store.apply(id,revision,[requirement.operation],signal)
-        const proof=await active.verifyLocal(result.document.revision)
-        return textResult({revision:result.document.revision,affected:result.affected,writeOutcome:result.hasChanges?'saved':proof.passed?'already-satisfied':'unchanged',proof,validation:result.validation})
-      }})
     documentTools.push({
       name: 'verify_formatting', label: '回读指定格式',
-      description:'按当前任务的清单 ID 回读工作稿，不写文档。普通待办需要提交时的批次关联；未关联只报告缺证据。省略 IDs 查询当前清单。',
-      parameters:Type.Object({revision:Type.Integer({minimum:1}),ids:Type.Optional(Type.Array(Type.String({minLength:1,maxLength:80}),{minItems:1,maxItems:60}))},{additionalProperties:false}),
-      async execute(_call,{revision,ids}){
+      description:'按当前任务的清单 ID 回读工作稿，不写文档。普通待办需要提交时的批次关联；未关联只报告缺证据。省略 IDs 查询当前清单。summaryOnly=true 只返回逐项结论，遇到未通过且缺少细节时再按 ID 查明细。',
+      parameters:Type.Object({revision:Type.Integer({minimum:1}),ids:Type.Optional(Type.Array(Type.String({minLength:1,maxLength:80}),{minItems:1,maxItems:60})),summaryOnly:Type.Optional(Type.Boolean())},{additionalProperties:false}),
+      async execute(_call,{revision,ids,summaryOnly}){
         const active=taskChecklists.get(id)
         if(!active || (await store.metadata(id)).revision!==revision)throw problem('当前稿版本已变化，请重新读取。',409)
         const ordinary=await active.verifyRequirements(revision)
@@ -268,8 +257,10 @@ export function createDocumentToolFactory({
         for(const item of active.checklist.items) if(!reported.has(item.id)) proofs.push({id:item.id,revision,passed:false,
           reason:item.host?(item.reason || '当前稿没有此项的可用属性证据。'):'此待办没有在提交时关联格式批次，不能用其他操作的回执结案。'})
         const selected=ids?proofs.filter(proof=>ids.includes(proof.id)):proofs
+        const proofSummary=selected.map(({id,passed,checks,checked,reason})=>({id,passed,checked:checked??checks?.length,reason}))
+        if(summaryOnly) return textResult({revision,proofSummary,visualVerified:false})
         const plans=await active.readSavedPlans(revision)
-        return textResult({revision,proofs:selected,proofSummary:selected.map(({id,passed,checks,checked,reason})=>({id,passed,checked:checked??checks?.length,reason})),
+        return textResult({revision,proofs:selected,proofSummary,
           savedBatchChecks:plans.slice(-12).map(plan=>({revision:plan.verifiedRevision??plan.currentRevision,passed:plan.audit?.planTargetsVerified===true,
             checked:plan.audit?.checked??0,steps:plan.steps.slice(0,30).map(({label,state,itemId})=>({label,state,itemId}))})),visualVerified:false})
       },
@@ -315,14 +306,8 @@ export function createDocumentToolFactory({
         if(args.steps.some(step=>step.operations.some(op=>op.scope==='notes')))throw problem('注释格式请按脚注或尾注独立调用 apply_formatting',422)
         const reports=taskPlans.get(id)||[];taskPlans.set(id,reports)
         const slot=reports.length
-        let checkpointRevision
-        const report=await executeFormatPlan(store,id,args.revision,args.steps,signal,async(progress,operations)=>{
+        const report=await commitFormatPlan(store,id,args.revision,args.steps,signal,(progress,operations)=>{
           reports[slot]={...structuredClone(progress),operations}
-          const boundCommit=progress.steps.some(step=>step.itemId&&step.state==='committed'&&step.revision===progress.currentRevision)
-          if (progress.state==='running' && checkpointRevision!==progress.currentRevision && (boundCommit || progress.currentRevision===args.revision && progress.steps[0].state==='running')) {
-            await taskChecklists.get(id)?.persist()
-            checkpointRevision=progress.currentRevision
-          }
           const audit=progress.audit
           planListeners.get(id)?.({planIndex:slot,...progress,audit:audit && {...audit,checks:audit.checks?.slice(0,30),verifiedTargets:audit.verifiedTargets?.slice(0,30),failures:audit.failures?.slice(0,30),failedTargets:audit.failedTargets?.slice(0,30),unsupported:audit.unsupported?.slice(0,30)}})
         })
@@ -405,7 +390,7 @@ export function createDocumentToolFactory({
         const result=await store.apply(id,args.revision,[{scope:'tabularText',indices:args.indices,...(threeLine&&{threeLine})}],signal)
         return textResult({revision:result.document.revision,affected:result.affected,validation:result.validation,requiresReread:true,visualVerified:false})
       }})
-    documentTools.push({name:'update_task_checklist',label:'补充待办或问题',description:'只登记用户原文中的未覆盖要求、阻塞或待确认问题。宿主独立结案。',
+    documentTools.push({name:'update_task_checklist',label:'登记排版清单',description:'执行前按用户原文登记尚未覆盖的独立要求（state=pending）。已有宿主待办直接沿用。也可记录阻塞或待确认问题；宿主独立结案。',
       parameters:Type.Object({items:Type.Optional(Type.Array(Type.Object({id:Type.String({minLength:1,maxLength:80}),label:Type.String({minLength:1,maxLength:160}),state:Type.Union(['pending','awaitingVerification','addressed','blocked','needsDecision','notApplicable'].map(v=>Type.Literal(v))),revision:Type.Optional(Type.Integer({minimum:1})),reason:Type.Optional(Type.String({maxLength:2000})),evidenceId:Type.Optional(Type.String({maxLength:160})),target:Type.Optional(Type.String({maxLength:300})),question:Type.Optional(Type.String({maxLength:500}))},{additionalProperties:false}),{minItems:1,maxItems:60}))},{additionalProperties:false}),
       execute:async(_call,args)=>{
         const active=taskChecklists.get(id)
@@ -452,18 +437,13 @@ export function createDocumentToolFactory({
       execute: async (_call, args, signal) => {
         const active = taskChecklists.get(id)
         if (!active?.template) throw problem('当前任务没有选用模板', 409)
-        return textResult(await applyLayoutTemplate({
-          store, id, revision: args.revision, args, signal, application: active.template,
-          persist: async () => {
-            templateChecklist(active.template, active.checklist, (await store.metadata(id)).revision)
-            await active.persist()
-          },
-          progress: report => planListeners.get(id)?.(report),
+        return textResult(await applyTaskTemplate({store,id,args,signal,task:active,
+          progress:report => planListeners.get(id)?.(report),
         }))
       },
     })
     documentTools.push({
-      name:'read_task_report', label:'分页读取任务报告', description:'读取超出单次预算的报告。用 reportId 和 nextOffset 续读；不会重新核验或修改文档。',
+      name:'read_task_report', label:'分页读取任务报告', description:'只在摘要缺少当前决策所需证据时，才用 reportId 和 nextOffset 续读过长报告。本工具不会重新核验或修改文档。',
       parameters:Type.Object({reportId:Type.String({maxLength:36}),offset:Type.Optional(Type.Integer({minimum:0}))},{additionalProperties:false}),
       execute:async (_call,{reportId,offset})=>{
         const active=taskChecklists.get(id)
@@ -471,7 +451,7 @@ export function createDocumentToolFactory({
         return textResult(active.pages.read(reportId,offset))
       },
     }, {
-      name:'read_task_request', label:'读取任务要求与清单', description:'传 index 读取本任务原文或补充（0 是原始要求）。不传 index 则按 offset 分页读取宿主任务清单。本工具只读。',
+      name:'read_task_request', label:'读取任务要求与清单', description:'任务快照已包含原始要求、最新补充和待办首页。只在缺少中间补充或更多清单项时调用。按 index 取指定要求，或按 offset 续读清单。',
       parameters:Type.Object({index:Type.Optional(Type.Integer({minimum:0})),offset:Type.Optional(Type.Integer({minimum:0}))},{additionalProperties:false}),
       execute:async (_call,{index,offset=0})=>{
         const active=taskChecklists.get(id)

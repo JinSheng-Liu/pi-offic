@@ -8,6 +8,7 @@ import { applyTemplateStructure } from './layout-template-structure.mjs'
 import { columnsFit, mergeSectionColumns } from '../sections/section-columns.mjs'
 import { directoryRuleGap, sampleCoverBoundary } from './sample-template.mjs'
 import { existingTocIdentity } from '../directory/toc-cache.mjs'
+import { executeNativeToc } from '../structure-operations.mjs'
 
 const choices = [...confirmableRoles, 'skip']
 const checklistId = id => `template-${id}`
@@ -15,6 +16,10 @@ const checklistId = id => `template-${id}`
 export const retiredTemplateItems = new Set(['coverFields','coverPageBoundaries','existingTocPageFields','studioPageRefs'])
 const captionListPagesLabel='图表清单页码域'
 const existingTocId = 'existingToc'
+const displayMathId = 'displayMath'
+const displayMathLabel = '数学公式'
+const sourceGraphicsId = 'sourceGraphicFragments'
+const tableCaptionPicturesId = 'tableCaptionPictures'
 
 export function templateUnresolvedRequirements(application) {
   const gaps = application.unresolvedRequirements || []
@@ -33,8 +38,9 @@ async function verifyExistingToc(store, id, revision) {
 }
 
 export function templateChecklist(application, checklist, revision) {
-  const ids=[...Object.keys(application.template.rules),...(application.captionListPages?['captionListPages']:[]),
-    ...(application.unusableLinkedDirectory ? [existingTocId] : [])]
+  const ids=[...Object.keys(application.template.rules),...(application.captionListPages || application.results?.some(item=>item.id==='captionListPages') ? ['captionListPages'] : []),
+    ...(application.unusableLinkedDirectory ? [existingTocId] : []),
+    ...[displayMathId, sourceGraphicsId, tableCaptionPicturesId].filter(id => application.results?.some(item => item.id === id))]
   for (const id of ids) {
     const rule = application.results?.find(result => result.id === id)
     const item = { id: checklistId(id), label: rule?.label ?? (id===existingTocId ? '保留文稿目录' : id==='captionListPages' ? captionListPagesLabel : ruleLabel(id)), state: 'pending' }
@@ -112,7 +118,36 @@ function checkPageLayout(sections, rule, decision) {
   }
 }
 
-export async function applyLayoutTemplate({ store, id, revision, args, application, signal, persist, progress }) {
+export function applyTaskTemplate({store,id,args,signal,task,progress}) {
+  return applyLayoutTemplate({store,id,revision:args.revision,args,signal,application:task.template,progress,phase:task.templatePhase,
+    persist:async () => {
+      templateChecklist(task.template,task.checklist,(await store.metadata(id)).revision)
+      await task.persist()
+    },
+  })
+}
+
+export async function applyLayoutTemplate({store, id, revision, args, application, signal, persist, progress, phase = () => {}}) {
+  const candidate = structuredClone(application)
+  let planReport
+  const committed = await store.stageDocument(id, revision, '应用排版模板', signal, draft =>
+    applyTemplateDraft({store:draft, id, revision, args, application:candidate, signal, phase,
+      progress:report=>{ planReport = structuredClone(report) }}))
+  const savedRevision = committed.revision
+  if (candidate.verifiedRevision > revision) candidate.verifiedRevision = savedRevision
+  if (candidate.tocRevision > revision) candidate.tocRevision = savedRevision
+  for (const key of Object.keys(application)) if (!Object.hasOwn(candidate,key)) delete application[key]
+  Object.assign(application,candidate)
+  await persist()
+  if (planReport && progress) {
+    planReport.currentRevision = savedRevision
+    for (const step of planReport.steps) if (step.revision > revision) step.revision = savedRevision
+    progress(planReport)
+  }
+  return {...committed.result,revision:savedRevision}
+}
+
+async function applyTemplateDraft({ store, id, revision, args, application, signal, progress, phase }) {
   if ((await store.metadata(id)).revision !== revision) throw problem('文档版本已变化，请重新读取后继续', 409)
   const startRevision = revision
   signal?.throwIfAborted()
@@ -126,16 +161,16 @@ export async function applyLayoutTemplate({ store, id, revision, args, applicati
     application.results = Object.keys(application.template.rules).map(id => ({
       id, label: ruleLabel(id), total: 0, verified: 0, state: 'needsDecision', reason: application.question,
     }))
-    await persist()
     return { revision, question: application.question, results: application.results }
   }
+  phase('正在定位文档和样板规则')
   let data = await inspect(await store.bytes(id, revision))
   if (application.unusableLinkedDirectory && application.originalToc === undefined) {
     application.originalToc = await verifyExistingToc(store, id, revision)
   }
   if (application.preserveCover && application.protectedPrefix === undefined) {
     const boundary = sampleCoverBoundary(data)
-    if (boundary === null) return applyLayoutTemplate({store,id,revision,args:{question:'无法可靠定位封面结束位置；为保护封面，尚未写入。'},application,signal,persist,progress})
+    if (boundary === null) return applyTemplateDraft({store,id,revision,args:{question:'无法可靠定位封面结束位置；为保护封面，尚未写入。'},application,signal,progress,phase})
     application.protectedPrefix = boundary
   }
   const foundScope = application.scope || application.fixedScope || args.scope
@@ -165,6 +200,7 @@ export async function applyLayoutTemplate({ store, id, revision, args, applicati
     if (conflict) application.pageConflict = conflict
   }
   if (application.frontMatterSource && application.scope.kind === 'document' && !application.pageConflict) {
+    phase('正在应用前置页版式')
     try {
       const result = await store.withStep('按样板恢复前置页版式', () => store.workflow.execute(id, revision, {
         kind: 'sample-front-matter', sourceHash: application.frontMatterSource, preserveCover: application.preserveCover,
@@ -179,14 +215,43 @@ export async function applyLayoutTemplate({ store, id, revision, args, applicati
       application.frontMatter = [{ state: 'pending', reason: error.message }]
     }
   }
-  let paginationFlowIssue
-  if (application.frontMatterSource && application.scope.kind === 'document' && !application.uncertain?.length && !application.preservePageLayout &&
+  let paginationFlowIssue, removedTableCaptionPictures = 0
+  // 保留原页面设置仍可修复正文对象的重叠，无需改纸张、页边距或分节。
+  if (application.template.schemaVersion === 2 && application.scope.kind === 'document' &&
+      !application.preservePictureLayout && !application.pageConflict && !application.uncertain?.length &&
+      (application.removeTableCaptionPictures ||
+        ['body','tableText','tableCaption','figureCaption'].some(key => application.template.rules[key] && !application.skip.includes(key))) &&
+      data.paragraphs.some(p => p.hasLayoutObject && !p.tableNestingLevel)) {
+    const firstIndex = Math.max(application.protectedPrefix ?? 0, thesisLayout(data).chapter ?? 0)
+    try {
+      const result = await store.withStep('整理浮动题注和表格图片', () =>
+        store.workflow.execute(id, revision, {kind:'template-legacy-object-flow', firstIndex,
+          removeTableCaptionPictures:application.removeTableCaptionPictures}, signal))
+      removedTableCaptionPictures = result.verification?.removedTableCaptionPictures ?? 0
+      if (result.document.revision !== revision) {
+        revision = result.document.revision
+        data = await inspect(await store.bytes(id, revision))
+      }
+    } catch (error) {
+      if (error.status !== 422) throw error
+      paginationFlowIssue = error.message
+    }
+  }
+  const figureFlow = application.template.rules.figureCaption && !application.skip.includes('figureCaption') &&
+    !application.preservePictureLayout && data.captions.some(caption => caption.kind === 'figure' &&
+      (caption.associationVerified || data.paragraphs[caption.index]?.inlinePictureCount === 1))
+  if ((application.frontMatterSource || figureFlow) && application.scope.kind === 'document' && !application.uncertain?.length && !application.preservePageLayout &&
       application.pageDecision !== 'skip' && !application.pageConflict && !application.skip.includes('page')) {
-    const firstIndex = thesisLayout(data).chapter
-    if (firstIndex !== undefined) {
+    const firstIndex = application.frontMatterSource ? thesisLayout(data).chapter : undefined
+    if (firstIndex !== undefined || figureFlow) {
+      const bodyRule = application.template.rules.body?.paragraph
+      const pictureLine = bodyRule?.lineSpacingAtLeast ?? bodyRule?.lineSpacing
       try {
         const result = await store.withStep('整理正文标题分页与图题位置', () =>
-          store.workflow.execute(id, revision, {kind:'template-pagination-flow', firstIndex}, signal))
+          store.workflow.execute(id, revision, {kind:'template-pagination-flow', firstIndex:firstIndex ?? 0,
+            inlineOnly:firstIndex === undefined,
+            ...(pictureLine && {pictureLineTwips:Math.round(pictureLine*20)}),
+            preservePictureLayout:application.preservePictureLayout}, signal))
         if (result.document.revision !== revision) {
           revision = result.document.revision
           data = await inspect(await store.bytes(id, revision))
@@ -198,21 +263,24 @@ export async function applyLayoutTemplate({ store, id, revision, args, applicati
       }
     }
   }
-  const steps = inspectRules(data, application)
-  await persist()
+  const targetsByRule = new Map()
+  const steps = inspectRules(data, application, targetsByRule)
   let plan
   if (steps.length) {
+    phase('正在应用样板格式')
     plan = await executeFormatPlan(store, id, revision, steps, signal, progress,{groupTemplateFormatting:true})
     signal?.throwIfAborted()
     revision = plan.currentRevision
-    inspectRules(await inspect(await store.bytes(id, revision)), application)
+    phase('正在回读格式')
+    inspectRules(await inspect(await store.bytes(id, revision)), application, targetsByRule, true)
     if (plan.state !== 'executed' && application.results.some(rule => rule.state === 'pending')) {
       application.question = plan.steps.find(step => step.state === 'failed')?.reason || plan.audit?.reason || '部分格式批次未执行，请检查当前文档。'
     }
   }
   if (Object.keys(application.template.rules).some(rule => structureRuleIds.includes(rule))) {
+    phase('正在处理分节和表格等结构')
     revision = await applyTemplateStructure({
-      store, id, revision, application, signal, persist, styleUnfinished: plan?.state === 'partial',
+      store, id, revision, application, signal, persist: async () => {}, styleUnfinished: plan?.state === 'partial',
       headingTargets: current => {
         const roles = roleInventory(current, true)
         return current.paragraphs.filter(p => /^heading[1-3]$/u.test(roles.get(p.index) || ''))
@@ -227,35 +295,83 @@ export async function applyLayoutTemplate({ store, id, revision, args, applicati
       store.workflow.execute(id, revision, {kind:'table-caption-pagination'}, signal))
     revision = result.document.revision
   }
-  if(application.captionListPages){
+  const autoCaptionPages = application.template.sample && application.frontMatterSource && application.scope.kind === 'document' &&
+    !application.preserveToc && !application.preserveCover && !application.pageConflict
+  if(application.captionListPages || autoCaptionPages){
     const report={id:'captionListPages',label:captionListPagesLabel,total:0,verified:0,state:'needsDecision'}
     if(application.scope.kind!=='document')report.reason='此操作需要全文范围，未修改。'
     else try {
-      const result=await store.withStep(captionListPagesLabel,()=>store.workflow.execute(id,revision,{kind:'caption-list-pages'},signal))
+      const result=await store.withStep(captionListPagesLabel,()=>store.workflow.execute(id,revision,{kind:'caption-list-pages',optional:!application.captionListPages},signal))
       revision=result.document.revision
       Object.assign(report,{state:'addressed',total:result.verifiedCount,verified:result.verifiedCount,reason:'已核验清单到题注的页码域，实际页码未核验。'})
     }catch(error){
       if(error.status!==422)throw error
       report.reason=error.message
     }
-    application.results.push(report)
-    await persist()
+    if (report.total || report.state !== 'addressed' || application.captionListPages) application.results.push(report)
   }
   if (application.unusableLinkedDirectory) {
     const current = application.originalToc && await verifyExistingToc(store, id, revision)
     const preserved = Boolean(current && current.fingerprint === application.originalToc.fingerprint)
-    application.results.push({
-      id:existingTocId, label:'保留文稿目录', state:preserved ? 'addressed' : 'needsDecision',
+    const report = {id:existingTocId,label:'保留文稿目录',state:preserved ? 'addressed' : 'needsDecision',
       total:current?.count ?? 0, verified:preserved ? current.count : 0,
-      reason:preserved
-        ? '样板目录存在无法核实的条目。已保留并回读文稿原有目录，实际页码沿用保存稿。'
-        : '样板目录与文稿目录均缺少可保留的结构依据。请提供有效目录规则。',
-    })
+      reason:preserved ? '已保留文稿目录和原有跳转。' : '样板与文稿均缺少可验证的目录规则。'}
+    // 只绑定原有条目的原生域，避免改版后链接目录继续把旧数字当作固定文字。
+    if (preserved && current.kind === 'linked' && (!current.bound || application.frontMatterSource) && application.scope.kind === 'document' && !application.preserveToc &&
+        !application.preserveCover && !application.pageConflict) {
+      phase('正在绑定目录页码域')
+      try {
+        const result = await executeNativeToc(store,id,{revision,mode:'refresh',sampleSourceHash:application.frontMatterSource},signal)
+        revision = result.revision
+        application.originalToc = await verifyExistingToc(store,id,revision)
+        if (result.directory.pageFields !== current.count || !application.originalToc?.bound || application.originalToc.count !== current.count) {
+          throw problem('目录页码域回读数量与原目录不一致', 422)
+        }
+        report.reason = '已保留原目录条目与跳转，并绑定原生页码域。' +
+          (result.directory.sampleSpacedEntries ? `已核验 ${result.directory.sampleSpacedEntries} 条目录行距。` : '') +
+          (result.directory.sampleIndentedEntries ? `已核验 ${result.directory.sampleIndentedEntries} 条目录缩进。` : '') +
+          (result.directory.sampleTypedEntries ? `已核验 ${result.directory.sampleTypedEntries} 条目录字体。` : '')
+      } catch (error) {
+        if (error.status !== 422) throw error
+        Object.assign(report,{state:'awaitingVerification',verified:0,reason:error.message})
+      }
+    }
+    application.results.push(report)
   }
   if (paginationFlowIssue) application.results.push({id:'paginationFlow',label:'正文标题分页与图题位置',
     state:'needsDecision',total:0,verified:0,reason:paginationFlowIssue})
+  if (application.removeTableCaptionPictures) application.results.push({
+    id:tableCaptionPicturesId,label:'表题浮动截图',state:removedTableCaptionPictures ? 'addressed' : 'needsDecision',
+    total:removedTableCaptionPictures,verified:removedTableCaptionPictures,
+    reason:removedTableCaptionPictures
+      ? `已移除 ${removedTableCaptionPictures} 处表题附带的浮动截图，保留可编辑表格。`
+      : '未找到可以可靠定位的表题浮动截图，未移除图片。',
+  })
+  const sourceGraphics = data.layoutRisks?.warnings.find(item => item.code === 'SOURCE_GRAPHIC_FRAGMENTS')
+  if (sourceGraphics && application.scope.kind === 'document') application.results.push({
+    id:sourceGraphicsId,label:'原稿图形',state:'needsDecision',total:sourceGraphics.count,verified:0,
+    reason:`发现 ${sourceGraphics.count} 处疑似图形转档残留。已保留原文；请提供原图或原版文档。`,
+  })
+  if (application.scope.kind === 'document' && application.template.rules.body &&
+      !application.skip.includes('body') && !application.pageConflict && !application.uncertain?.length &&
+      data.paragraphs.some(p => p.hasDisplayEquation || p.text.includes('$$'))) {
+    phase('正在排版独立公式')
+    const result = await store.withStep('整理数学公式', () =>
+      store.workflow.execute(id, revision, {kind:'template-display-math',
+        hasNativeMath:data.paragraphs.some(p => p.hasDisplayEquation),
+        protectedPrefix:application.protectedPrefix ?? 0,
+        fontSize:application.template.rules.body.font?.size ?? 12}, signal))
+    revision = result.document.revision
+    const {converted, remaining, nativeMath = 0} = result.verification
+    const verified = converted + nativeMath
+    if (verified || remaining) application.results.push({id:displayMathId,label:displayMathLabel,
+      state:remaining ? 'needsDecision' : 'addressed',total:verified+remaining,verified,
+      reason:[converted && `已排版 ${converted} 处 LaTeX 公式，原始源码随图保留。`,
+        nativeMath && `已整理 ${nativeMath} 处原生公式，保留可编辑结构。`,
+        remaining && `${remaining} 处无法可靠渲染，已保留源码。`].filter(Boolean).join('')})
+  }
+  phase('正在核对保存结果')
   application.verifiedRevision = revision
-  await persist()
   return { revision, planState: plan?.state || (revision === startRevision ? 'unchanged' : 'executed'), results: application.results,
     questions: application.questions, question: application.question, visualVerified: false }
 }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {documentFixture,paragraph,paragraphDocument,richParagraph} from './helpers/docx-fixture.mjs'
+import {documentFixture,paragraph,paragraphDocument,richParagraph,table} from './helpers/docx-fixture.mjs'
 import {unzipSync,zipSync} from 'fflate'
 import {mkdtemp,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -269,4 +269,27 @@ test('a long cover and two signed statements sharing one section resolve indepen
   assert.equal(output.getElementsByTagNameNS(W,'br').length,1)
   assert.equal(output.getElementsByTagNameNS(W,'sectPr').length,3)
   assert.ok(output.documentElement.textContent.includes('表格清单必须保留'))
+})
+
+
+test('sample applies a unique front table heading without replacing its data or the body', () => {
+  const make = (label, styled, duplicate = false) => documentFixture(
+    richParagraph(label, styled ? '<w:jc w:val="center"/>' : '', styled ? '<w:b/><w:sz w:val="28"/>' : '') +
+    table([[styled ? '样板成员' : '目标成员']]) + (duplicate ? paragraph(label) : '') +
+    paragraph('摘要') + paragraph('正文中的答辩委员会成员名单'))
+  const sample = make('样板答辩委员会成员名单', true)
+  const source = make('目标答辩委员会成员名单', false)
+  const document = bytes => xml(unzipSync(bytes)['word/document.xml'])
+  const result = applySampleFrontMatter(source, sample)
+  assert.deepEqual(result.verification, [{region:'panelHeading',state:'applied'}])
+  const before = document(source), after = document(result.bytes)
+  assert.equal(textOf(after.documentElement), textOf(before.documentElement))
+  assert.equal(canonical(after.getElementsByTagNameNS(W,'tbl')[0]), canonical(before.getElementsByTagNameNS(W,'tbl')[0]))
+  const heading = referenceRegion(after, 'panelHeading').blocks[0]
+  assert.equal(heading.getElementsByTagNameNS(W,'jc')[0].getAttributeNS(W,'val'),'center')
+  assert.equal(heading.getElementsByTagNameNS(W,'sz')[0].getAttributeNS(W,'val'),'28')
+  const ambiguous = make('目标答辩委员会成员名单', false, true)
+  const skipped = applySampleFrontMatter(ambiguous, sample)
+  assert.equal(skipped.verification[0].state,'pending')
+  assert.equal(skipped.bytes, ambiguous)
 })

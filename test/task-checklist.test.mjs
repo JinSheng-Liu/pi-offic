@@ -6,25 +6,24 @@ const proof = (toolCallId, revision, kind = 'commit') => ({toolCallId, revision,
 test('whole-document work remains pending after a partial model summary',async()=>{
   const checklist=planned(),messages=[];let rev=1
   await runToTaskBoundary({checklist,request:'整理',revision:async()=>rev,revalidate:async item=>item.id==='body',hasCommits:()=>rev>1,persist:async()=>{},prompt:async message=>{
-    // This fixture does not modify the earlier target on its second turn.
     messages.push(message);rev++
-    const targets=messages.length===1?checklist.items.slice(0,1):checklist.items.filter(i=>['pending','awaitingVerification'].includes(i.state))
+    const targets=checklist.items.slice(0,1)
     updateChecklist(checklist,targets.map(i=>({...i,state:'addressed',revision:rev,reason:'已检查并提交对应范围',evidenceId:'write',target:'paragraph:0'})),rev,[proof('write',rev)])
   }})
-  assert.equal(messages.length,2);assert.match(messages[1],/不重复已提交/);assert.equal(checklist.stopReason,'scope-addressed')
+  assert.deepEqual(messages,['整理']);assert.deepEqual(checklist.items.map(x=>x.state),['addressed','pending']);assert.equal(checklist.stopReason,'scope-pending')
 })
-test('blocked region does not stop independent pending regions',async()=>{
+test('blocked region leaves the other item pending',async()=>{
   const checklist=planned();let turns=0
   await runToTaskBoundary({checklist,request:'整理',revision:async()=>1,hasCommits:()=>false,persist:async()=>{},prompt:async()=>{
-    turns++;const targets=turns===1?checklist.items.slice(0,1):checklist.items.filter(i=>i.state==='pending')
-    updateChecklist(checklist,targets.map(i=>({...i,state:turns===1?'blocked':'notApplicable',revision:1,reason:'实际结构检查依据',evidenceId:turns===1?'failed-tool':'read',target:turns===1?'目录条目':'paragraph:0'})),1,[{toolCallId:'failed-tool',toolName:'apply_formatting',isError:true,revision:1},proof('read',1,'inspection')])
+    turns++;const targets=checklist.items.slice(0,1)
+    updateChecklist(checklist,targets.map(i=>({...i,state:'blocked',revision:1,reason:'实际结构检查依据',evidenceId:'failed-tool',target:'目录条目'})),1,[{toolCallId:'failed-tool',toolName:'apply_formatting',isError:true,revision:1},proof('read',1,'inspection')])
   }})
-  assert.equal(turns,2);assert.equal(checklist.stopReason,'blocked')
+  assert.equal(turns,1);assert.equal(checklist.stopReason,'scope-pending')
 })
-test('repeated summaries stop with an explicit no-progress reason',async()=>{
+test('an empty result leaves the current checklist pending',async()=>{
   const checklist=planned();let turns=0
   await runToTaskBoundary({checklist,request:'整理',revision:async()=>1,hasCommits:()=>false,persist:async()=>{},prompt:async()=>{turns++}})
-  assert.equal(turns,2);assert.equal(checklist.stopReason,'no-progress');assert.ok(checklist.items.every(i=>i.state==='pending'))
+  assert.equal(turns,1);assert.equal(checklist.stopReason,'scope-pending');assert.ok(checklist.items.every(i=>i.state==='pending'))
 })
 test('ledger preserves omitted pending items and rejects stale or unexplained closure',()=>{
   const checklist=planned(),first=checklist.items[0]
@@ -46,10 +45,10 @@ test('cancellation prevents another model call and leaves remaining items intact
   assert.equal(turns,1);assert.ok(checklist.items.every(i=>i.state==='pending'))
 })
 
-test('revision churn does not earn more continuations',async()=>{
+test('a commit does not automatically request another Agent run',async()=>{
   const checklist=planned();let rev=1
-  await runToTaskBoundary({checklist,request:'整理',revision:async()=>rev,hasCommits:()=>true,persist:async()=>{},maxContinuations:2,prompt:async()=>rev++})
-  assert.equal(rev,3);assert.equal(checklist.stopReason,'no-progress')
+  await runToTaskBoundary({checklist,request:'整理',revision:async()=>rev,hasCommits:()=>true,persist:async()=>{},prompt:async()=>rev++})
+  assert.equal(rev,2);assert.equal(checklist.stopReason,'scope-pending')
 })
 
 function planned(){
@@ -61,7 +60,7 @@ test('new tasks have no fixed document regions and cannot silently finish withou
  const checklist=createChecklist('全文排版');assert.deepEqual(checklist.items,[])
  let turns=0
  await runToTaskBoundary({checklist,request:'全文排版',revision:async()=>1,hasCommits:()=>false,persist:async()=>{},prompt:async()=>turns++})
- assert.equal(turns,2);assert.equal(checklist.stopReason,'no-progress')
+ assert.equal(turns,1);assert.equal(checklist.stopReason,'scope-pending')
 })
 test('unexamined work cannot be marked blocked without current tool failure evidence',()=>{
  const checklist=planned(),item={...checklist.items[0],state:'blocked',reason:'尚未全量检查',revision:2,target:'正文',evidenceId:'fake'}
@@ -71,13 +70,14 @@ test('unexamined work cannot be marked blocked without current tool failure evid
  updateChecklist(checklist,[{...item,state:'awaitingVerification'}],2)
  assert.equal(checklist.items[0].state,'awaitingVerification')
 })
-test('awaiting verification continues rather than ending as blocked',async()=>{
+test('awaiting verification remains pending without another prompt',async()=>{
  const checklist=createChecklist('修改正文');let turns=0
  updateChecklist(checklist,[{id:'body',label:'正文字体',state:'awaitingVerification',reason:'已提交，待回读',revision:2}],2)
  await runToTaskBoundary({checklist,request:'检查',revision:async()=>2,hasCommits:()=>true,persist:async()=>{},prompt:async()=>{
-  turns++;if(turns===2)updateChecklist(checklist,[{...checklist.items[0],state:'addressed',reason:'回读字体符合要求',revision:2,evidenceId:'verify',target:'paragraph:0'}],2,[proof('verify',2,'verification')])
+  turns++
  }})
- assert.equal(turns,2)
+ assert.equal(turns,1)
+ assert.equal(checklist.items[0].state,'awaitingVerification')
 })
 test('legacy fixed scopes are not reintroduced on resume',()=>{
  assert.deepEqual(resumeChecklist({items:[{id:'scope-1',label:'页面与分节',state:'blocked'}]},'继续全文排版').items,[])
@@ -101,15 +101,15 @@ test('an explicit accurate TOC page-number request stays unresolved', async () =
   }
   const checklist = createChecklist('生成正式目录，目录页码必须准确')
   const item = checklist.items.find(item => item.id === 'toc-page-numbers')
-  assert.equal(item?.state, 'pending')
+  assert.equal(item?.state, 'blocked')
   assert.throws(() => updateChecklist(checklist, [{ ...item, state: 'addressed', revision: 2, reason: '已生成目录域', evidenceId: 'toc' }], 2,
     [{ toolCallId: 'toc', toolName: 'update_native_toc', revision: 2, kind: 'commit' }]), /目录页码/)
   await runToTaskBoundary({ checklist, request: '生成目录', revision: async () => 2, hasCommits: () => true, persist: async () => {}, prompt: async () => {
     updateChecklist(checklist, [{id:'toc',label:'生成原生目录',state:'addressed',revision:2,reason:'目录域已提交',evidenceId:'toc',target:'paragraph:0'}], 2,[proof('toc',2)])
   } })
-  assert.equal(checklist.stopReason, 'awaiting-download')
+  assert.equal(checklist.stopReason, 'blocked')
   assert.equal(checklist.continuations, 0)
-  assert.match(checklist.items.find(item => item.id === 'toc-page-numbers').reason, /导出时.*重算.*目录页码/)
+  assert.match(checklist.items.find(item => item.id === 'toc-page-numbers').reason, /不重算目录实际页码/)
 })
 
 test('legacy cover pagination does not hold a formatted task open', async () => {

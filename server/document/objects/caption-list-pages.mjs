@@ -41,36 +41,21 @@ function readRow(row) {
   }
   const numbers=suffix.map(r=>payload(r,'t'))
   const labelCache=numbers.map(n=>n?.textContent??'').join('').trim()
-  if(!numbers.length||numbers.some(n=>!n)||!(name?validPageLabel(labelCache):/^\d{1,6}$/u.test(labelCache)))throw error()
+  if(!numbers.length||numbers.some(n=>!n)||!(name ? labelCache === '' || validPageLabel(labelCache) : /^\d{1,6}$/u.test(labelCache)))throw error()
   return {label,name,controls,first:suffix[0],cached:labelCache,resultNodes:numbers}
-}
-
-export function readCaptionListCache(doc, anchors) {
-  const expected = new Set(anchors)
-  const entries = new Map()
-  const body = nodes(doc,'body')[0]
-  for (const instruction of nodes(body,'instrText')) {
-    const name = /^ PAGEREF (PiCaptionPage\d+) \\h $/u.exec(instruction.textContent)?.[1]
-    if (!expected.has(name)) continue
-    const row = readRow(instruction.parentNode.parentNode)
-    if (row.name !== name || entries.has(name)) throw error()
-    entries.set(name, {cached:row.cached,resultNodes:row.resultNodes})
-  }
-  if (entries.size !== expected.size) throw error()
-  return entries
 }
 
 // Bind authored catalogue labels to existing captions, never infer page numbers.
 export async function bindCaptionListPages(source,signal,{optional=false}={}) {
   const parts=unpack(source),doc=xml(parts[main]),body=nodes(doc,'body')[0]
   const paragraphs=paragraphNodes(body), blocks=el(body)
-  if (optional && !paragraphs.some(p => captionList.test(textOf(p).trim()))) return {bytes:source,anchors:[]}
+  if (optional && !paragraphs.some(p => captionList.test(textOf(p).trim()))) return {bytes:source,anchors:[],affected:0,verifiedCount:0,hasChanges:false,validation:{checks:[]}}
   const data=await inspect(source),{toc,chapter}=thesisLayout(data)
   const listStart = toc ?? -1
   const listEnd = chapter ?? data.paragraphs.length
   const listHeadings = data.paragraphs.slice(listStart+1, listEnd)
     .filter(p => !p.tableNestingLevel && captionList.test(p.text.trim()))
-  if (optional && !listHeadings.length) return {bytes:source,anchors:[]}
+  if (optional && !listHeadings.length) return {bytes:source,anchors:[],affected:0,verifiedCount:0,hasChanges:false,validation:{checks:[]}}
   if(paragraphs.length!==data.paragraphs.length)throw error()
   const index=new Map(paragraphs.map((p,i)=>[p,i]))
   const candidates=new Set()
@@ -84,7 +69,7 @@ export async function bindCaptionListPages(source,signal,{optional=false}={}) {
     }
   }
   if (optional && !candidates.size && listHeadings.every(p => /^(?:插图|表格)$/u.test(p.text.trim()))) {
-    return {bytes:source,anchors:[]}
+    return {bytes:source,anchors:[],affected:0,verifiedCount:0,hasChanges:false,validation:{checks:[]}}
   }
   if(!Number.isInteger(toc)||!Number.isInteger(chapter))throw error()
   const list=[...candidates].flatMap(ctl=>el(ctl)).filter(row=>{
@@ -109,7 +94,8 @@ export async function bindCaptionListPages(source,signal,{optional=false}={}) {
   const insert=(row,before,child)=>{const r=make('r');r.appendChild(child);row.insertBefore(r,before)}
   for(const row of list){
     signal?.throwIfAborted()
-    const {label,name,first}=readRow(row), hits=captions.get(key(label))
+    const {label,name,first,cached,resultNodes}=readRow(row), hits=captions.get(key(label))
+    const values=resultNodes.map(node=>node.textContent)
     if(hits?.length!==1||targets.has(hits[0].index))throw error()
     const i=hits[0].index, target=paragraphs[i]
     targets.add(i)
@@ -117,6 +103,10 @@ export async function bindCaptionListPages(source,signal,{optional=false}={}) {
       const marks=names.get(name), start=marks?.[0], end=ends.get(attr(start,'id'))
       if(marks?.length!==1||start.parentNode!==target||end?.length!==1||end[0].parentNode!==target||el(target).indexOf(start)>=el(target).indexOf(end[0]))throw error()
       anchors.push(name)
+      if(cached) {
+        for(const node of resultNodes)node.textContent=''
+        changed.push({row:index.get(row),i,bookmark:name,values})
+      }
       continue
     }
     while(names.has(`PiCaptionPage${next}`))next++
@@ -132,22 +122,27 @@ export async function bindCaptionListPages(source,signal,{optional=false}={}) {
     insert(row,first,make('fldChar',{fldCharType:'separate'}))
     insert(row,null,make('fldChar',{fldCharType:'end'}))
     anchors.push(bookmark)
-    changed.push({row:index.get(row),i,id,bookmark})
+    for(const node of resultNodes)node.textContent=''
+    changed.push({row:index.get(row),i,id,bookmark,values})
   }
   if(changed.length){
     const output=encodeXml(doc), reopened=xml(output), ps=paragraphNodes(nodes(reopened,'body')[0])
-    for(const {row,i,id,bookmark} of changed){
+    for(const {row,i,id,bookmark,values} of changed){
       const r=ps[row], evidence=readRow(r), target=ps[i]
-      const start=nodes(target,'bookmarkStart').find(n=>attr(n,'name')===bookmark&&attr(n,'id')===String(id))
-      const end=nodes(target,'bookmarkEnd').find(n=>attr(n,'id')===String(id))
-      if(evidence.name!==bookmark||!start||!end)throw error()
-      for(const n of evidence.controls)r.removeChild(n)
-      target.removeChild(start);target.removeChild(end)
+      if(evidence.name!==bookmark||evidence.cached||evidence.resultNodes.length!==values.length)throw error()
+      evidence.resultNodes.forEach((node,offset)=>{node.textContent=values[offset]})
+      if(id!==undefined){
+        const start=nodes(target,'bookmarkStart').find(n=>attr(n,'name')===bookmark&&attr(n,'id')===String(id))
+        const end=nodes(target,'bookmarkEnd').find(n=>attr(n,'id')===String(id))
+        if(!start||!end)throw error()
+        for(const n of evidence.controls)r.removeChild(n)
+        target.removeChild(start);target.removeChild(end)
+      }
     }
     if(canonical(reopened.documentElement)!==original)throw error()
     parts[main]=output
   }
   signal?.throwIfAborted()
   return {bytes:changed.length?zipSync(parts):source,affected:changed.length,verifiedCount:list.length,anchors,
-    validation:{status:'passed',checks:['图表清单页码域与唯一对应题注已回读','原文字、页码缓存及非目标内容保持'],limitations:['实际页码未核验']}}
+    validation:{status:'passed',checks:['图表清单页码域与唯一对应题注已回读','保留原文字和非目标内容，清除旧页码数字'],limitations:['实际页码未核验']}}
 }

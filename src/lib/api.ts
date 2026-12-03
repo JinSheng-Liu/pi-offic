@@ -2,8 +2,8 @@ const CRLF = String.fromCharCode(13, 10)
 const LF = String.fromCharCode(10)
 const DOUBLE_LF = LF + LF
 
-export async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(url, options)
+export async function api<T>(url: string, options: RequestInit = {}, request: typeof fetch = fetch): Promise<T> {
+  const response = await request(url, options)
   if (!response.ok) {
     let message = `请求失败 (${response.status})`
     try {

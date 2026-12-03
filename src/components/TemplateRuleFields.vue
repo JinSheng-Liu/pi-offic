@@ -124,15 +124,17 @@ const spacingPreset = computed({
   },
 })
 
-function setEmphasis(key: 'bold' | 'italic', event: Event) {
-  const value = (event.target as HTMLSelectElement).value
+function setEmphasisValue(key: 'bold' | 'italic', val: '' | 'on' | 'off') {
   const hadEmphasis = font.value.bold !== undefined || font.value.italic !== undefined
-  if (!value) delete font.value[key]
-  else {
+  if (!val) {
+    delete font.value[key]
+  } else {
     if (!hadEmphasis && !props.fontOnly) rule.value.preserveInlineEmphasis = true
-    font.value[key] = value === 'on'
+    font.value[key] = val === 'on'
   }
-  if (font.value.bold === undefined && font.value.italic === undefined) delete rule.value.preserveInlineEmphasis
+  if (font.value.bold === undefined && font.value.italic === undefined) {
+    delete rule.value.preserveInlineEmphasis
+  }
 }
 
 function toggleAlign(align: 'Left' | 'Centered' | 'Right' | 'Justified') {
@@ -147,15 +149,16 @@ function setNumber(target: object, key: string, event: Event) {
 }
 
 const paginationFields = [
-  ['keepNext', '与下段同页'], ['keepLines', '段中不分页'],
-  ['pageBreakBefore', '段前分页'], ['widowControl', '孤行控制'],
+  ['keepNext', '与下段同页'],
+  ['keepLines', '段中不分页'],
+  ['pageBreakBefore', '段前分页'],
+  ['widowControl', '孤行控制'],
 ] as const
 
-const emphasisFields = [['bold', '段落字重', '加粗', '常规'], ['italic', '段落字形', '斜体', '正体']] as const
-const toggleValue = (value?: boolean) => value === undefined ? '' : value ? 'on' : 'off'
+const toggleValue = (value?: boolean): '' | 'on' | 'off' =>
+  value === undefined ? '' : value ? 'on' : 'off'
 
-function setPagination(key: typeof paginationFields[number][0], event: Event) {
-  const value = (event.target as HTMLSelectElement).value
+function setPaginationValue(key: typeof paginationFields[number][0], value: '' | 'on' | 'off') {
   if (!value) delete paragraph.value[key]
   else paragraph.value[key] = value === 'on'
 }
@@ -165,372 +168,481 @@ function setPagination(key: typeof paginationFields[number][0], event: Event) {
   <fieldset class="inspector-fields">
     <legend class="sr-only">{{ props.label }}格式设置</legend>
 
-    <!-- 1. Word 风格核心字体行：字体 + 中文字号 -->
-    <div class="inspector-row-2">
-      <div class="setting-field">
-        <label :for="`${id}-font`">字体</label>
-        <select :id="`${id}-font`" v-model="fontSelectValue">
-          <option value="">保持原字体</option>
-          <option v-for="item in ZH_FONT_OPTIONS" :key="item" :value="item">{{ item }}</option>
-          <option value="__custom__">自定义字体…</option>
-        </select>
+    <!-- 1. 字体设置（全部直出，无折叠） -->
+    <div class="prop-group" :class="{ 'is-last': props.fontOnly }">
+      <div class="prop-group-label">字体设置</div>
+
+      <div class="inspector-row-2">
+        <div class="setting-field">
+          <label :for="`${id}-font`">中文字体</label>
+          <select :id="`${id}-font`" v-model="fontSelectValue">
+            <option value="">保持原字体</option>
+            <option v-for="item in ZH_FONT_OPTIONS" :key="item" :value="item">{{ item }}</option>
+            <option value="__custom__">自定义字体…</option>
+          </select>
+        </div>
+
+        <div class="setting-field">
+          <label :for="`${id}-latin`">西文字体</label>
+          <input
+            :id="`${id}-latin`"
+            v-model.trim="font.latinName"
+            type="text"
+            :list="`${id}-latin-list`"
+            maxlength="100"
+            placeholder="保持原字体"
+          />
+          <datalist :id="`${id}-latin-list`">
+            <option v-for="item in LATIN_FONT_OPTIONS" :key="item" :value="item" />
+          </datalist>
+        </div>
       </div>
 
-      <div class="setting-field">
-        <label :for="`${id}-size`">字号</label>
-        <select :id="`${id}-size`" v-model="sizeSelectValue">
-          <option value="">保持原字号</option>
-          <option v-for="item in ZH_FONT_SIZES" :key="item.label" :value="String(item.pt)">
-            {{ item.label }}
-          </option>
-          <option value="__custom__">
-            {{ customSizeOpen && font.size !== undefined ? `${font.size}pt（自定义）` : '自定义字号…' }}
-          </option>
-        </select>
-      </div>
-    </div>
-
-    <!-- 自定义字体 / 自定义字号按需展开 -->
-    <div v-if="customFontOpen || customSizeOpen" class="inspector-row-2">
       <div v-if="customFontOpen" class="setting-field">
-        <label :for="`${id}-custom-font`">输入字体名称</label>
+        <label :for="`${id}-custom-font`">自定义中文字体名</label>
         <input
           :id="`${id}-custom-font`"
           v-model.trim="font.name"
+          type="text"
           maxlength="100"
           placeholder="如：华文仿宋"
         />
       </div>
+
+      <div class="inspector-row-2">
+        <div class="setting-field">
+          <label :for="`${id}-size`">字号</label>
+          <select :id="`${id}-size`" v-model="sizeSelectValue">
+            <option value="">保持原字号</option>
+            <option v-for="item in ZH_FONT_SIZES" :key="item.label" :value="String(item.pt)">
+              {{ item.label }} · {{ item.pt }}pt
+            </option>
+            <option value="__custom__">
+              {{ customSizeOpen && font.size !== undefined ? `${font.size}pt（自定义）` : '自定义字号…' }}
+            </option>
+          </select>
+        </div>
+
+        <div class="setting-field">
+          <label :for="`${id}-color`">文字颜色</label>
+          <div class="color-row">
+            <input
+              :id="`${id}-color`"
+              :value="font.color || '#181715'"
+              type="color"
+              class="color-swatch"
+              @input="font.color = ($event.target as HTMLInputElement).value.toUpperCase()"
+            />
+            <input
+              v-model.trim="font.color"
+              aria-label="文字颜色十六进制值"
+              type="text"
+              maxlength="7"
+              placeholder="保持原色"
+            />
+          </div>
+        </div>
+      </div>
+
       <div v-if="customSizeOpen" class="setting-field">
-        <label :for="`${id}-custom-size`">字号 (pt)</label>
-        <input
-          :id="`${id}-custom-size`"
-          :value="font.size"
-          type="number"
-          min="1"
-          max="200"
-          step="0.5"
-          placeholder="如 13.5"
-          @input="setNumber(font, 'size', $event)"
-        />
-      </div>
-    </div>
-
-    <div class="inspector-row-2">
-      <div v-for="[key, label, enabled, disabled] in emphasisFields" :key="key" class="setting-field">
-        <label :for="`${id}-${key}`">{{ props.fontOnly ? (key === 'bold' ? '字重' : '字形') : label }}</label>
-        <select :id="`${id}-${key}`" :value="toggleValue(font[key])" @change="setEmphasis(key, $event)">
-          <option value="">保持原有</option>
-          <option value="on">{{ enabled }}</option>
-          <option value="off">{{ disabled }}</option>
-        </select>
-      </div>
-    </div>
-    <fieldset v-if="!props.fontOnly && (font.bold !== undefined || font.italic !== undefined)" class="inline-emphasis-setting">
-      <legend>段内加粗与斜体</legend>
-      <label><input type="radio" :name="`${id}-emphasis`" :checked="rule.preserveInlineEmphasis" @change="rule.preserveInlineEmphasis = true" /> 保留原有局部强调</label>
-      <label><input type="radio" :name="`${id}-emphasis`" :checked="!rule.preserveInlineEmphasis" @change="delete rule.preserveInlineEmphasis" /> 按设置统一整段</label>
-    </fieldset>
-
-    <template v-if="!props.fontOnly">
-    <div class="setting-field">
-      <div class="field-top-bar"><span>段落对齐</span></div>
-      <div class="word-toolbar">
-        <div class="word-btn-group is-align">
-          <button
-            type="button"
-            class="word-tool-btn"
-            :class="{ 'is-on': paragraph.alignment === 'Left' }"
-            title="左对齐"
-            aria-label="左对齐"
-            @click="toggleAlign('Left')"
-          >
-            <AlignLeft :size="15" />
-          </button>
-          <button
-            type="button"
-            class="word-tool-btn"
-            :class="{ 'is-on': paragraph.alignment === 'Centered' }"
-            title="居中对齐"
-            aria-label="居中对齐"
-            @click="toggleAlign('Centered')"
-          >
-            <AlignCenter :size="15" />
-          </button>
-          <button
-            type="button"
-            class="word-tool-btn"
-            :class="{ 'is-on': paragraph.alignment === 'Right' }"
-            title="右对齐"
-            aria-label="右对齐"
-            @click="toggleAlign('Right')"
-          >
-            <AlignRight :size="15" />
-          </button>
-          <button
-            type="button"
-            class="word-tool-btn"
-            :class="{ 'is-on': paragraph.alignment === 'Justified' }"
-            title="两端对齐"
-            aria-label="两端对齐"
-            @click="toggleAlign('Justified')"
-          >
-            <AlignJustify :size="15" />
-          </button>
+        <label :for="`${id}-custom-size`">自定义字号</label>
+        <div class="unit-input">
+          <input
+            :id="`${id}-custom-size`"
+            :value="font.size"
+            type="number"
+            min="1"
+            max="200"
+            step="0.5"
+            placeholder="13.5"
+            @input="setNumber(font, 'size', $event)"
+          />
+          <span>pt</span>
         </div>
       </div>
-    </div>
 
-    <!-- 3. 缩进与行距（说人话下拉） -->
-    <div class="inspector-row-2">
-      <div class="setting-field">
-        <label :for="`${id}-indent-mode`">首行缩进</label>
-        <select :id="`${id}-indent-mode`" v-model="indentMode">
-          <option value="keep">保持原缩进</option>
-          <option value="none">无缩进 (0)</option>
-          <option value="twoChars">首行缩进 2 字符</option>
-          <option value="customChars">自定义字符数…</option>
-          <option value="custom">自定义磅值…</option>
-        </select>
-      </div>
-
-      <div class="setting-field">
-        <label :for="`${id}-spacing`">行距</label>
-        <select :id="`${id}-spacing`" v-model="spacingPreset">
-          <option value="keep">保持原行距</option>
-          <option value="mul:1">单倍行距</option>
-          <option value="mul:1.25">1.25 倍行距</option>
-          <option value="mul:1.5">1.5 倍行距</option>
-          <option value="mul:2">2 倍行距</option>
-          <option value="fix:20">固定 20 磅</option>
-          <option value="fix:22">固定 22 磅</option>
-          <option value="fix:28">固定 28 磅（公文）</option>
-          <option value="custom-mul">自定义多倍…</option>
-          <option value="custom-fix">自定义固定值…</option>
-          <option value="minimum">最小值…</option>
-        </select>
-      </div>
-    </div>
-
-    <div
-      v-if="['custom', 'customChars'].includes(indentMode) || ['custom-mul', 'custom-fix', 'minimum'].includes(spacingPreset)"
-      class="inspector-row-2"
-    >
-      <div v-if="indentMode === 'custom'" class="setting-field">
-        <label :for="`${id}-indent-val`">缩进值 (pt)</label>
-        <input
-          :id="`${id}-indent-val`"
-          :value="paragraph.firstLineIndent"
-          type="number"
-          min="-720"
-          max="720"
-          step="0.5"
-          @input="setNumber(paragraph, 'firstLineIndent', $event)"
-        />
-      </div>
-
-      <div v-if="indentMode === 'customChars'" class="setting-field">
-        <label :for="id + '-indent-chars'">缩进字符数</label>
-        <input
-          :id="id + '-indent-chars'"
-          :value="paragraph.firstLineIndentChars"
-          type="number"
-          min="-100"
-          max="100"
-          step="0.01"
-          @change="setNumber(paragraph, 'firstLineIndentChars', $event)"
-        />
-      </div>
-
-      <div v-if="spacingPreset === 'custom-mul'" class="setting-field">
-        <label :for="`${id}-mul-val`">行距倍数</label>
-        <input
-          :id="`${id}-mul-val`"
-          v-model.number="paragraph.lineSpacingMultiple"
-          type="number"
-          min="1"
-          max="10"
-          step="0.05"
-          required
-        />
-      </div>
-
-      <div v-if="spacingPreset === 'custom-fix'" class="setting-field">
-        <label :for="`${id}-fix-val`">固定行距（磅）</label>
-        <input
-          :id="`${id}-fix-val`"
-          v-model.number="paragraph.lineSpacing"
-          type="number"
-          min="1"
-          max="720"
-          step="0.5"
-          required
-        />
-      </div>
-      <div v-if="spacingPreset === 'minimum'" class="setting-field">
-        <label :for="`${id}-min-line-val`">最小行距（磅）</label>
-        <input :id="`${id}-min-line-val`" v-model.number="paragraph.lineSpacingAtLeast" type="number" min="0.05" max="720" step="0.05" required />
-      </div>
-    </div>
-
-    <!-- 4. 段前与段后距 -->
-    <div class="inspector-row-2">
-      <div class="setting-field">
-        <div class="field-top-bar">
-          <label :for="`${id}-before`">段前距 (pt)</label>
-          <div class="mini-presets">
-            <button type="button" @click="paragraph.spaceBefore = 0">0</button>
-            <button type="button" @click="paragraph.spaceBefore = 6">6</button>
-            <button type="button" @click="paragraph.spaceBefore = 12">12</button>
-          </div>
-        </div>
-        <input
-          :id="`${id}-before`"
-          :value="paragraph.spaceBefore"
-          type="number"
-          min="0"
-          max="720"
-          step="0.5"
-          placeholder="保持原样"
-          @input="setNumber(paragraph, 'spaceBefore', $event)"
-        />
-      </div>
-
-      <div class="setting-field">
-        <div class="field-top-bar">
-          <label :for="`${id}-after`">段后距 (pt)</label>
-          <div class="mini-presets">
-            <button type="button" @click="paragraph.spaceAfter = 0">0</button>
-            <button type="button" @click="paragraph.spaceAfter = 6">6</button>
-            <button type="button" @click="paragraph.spaceAfter = 12">12</button>
-          </div>
-        </div>
-        <input
-          :id="`${id}-after`"
-          :value="paragraph.spaceAfter"
-          type="number"
-          min="0"
-          max="720"
-          step="0.5"
-          placeholder="保持原样"
-          @input="setNumber(paragraph, 'spaceAfter', $event)"
-        />
-      </div>
-    </div>
-    </template>
-
-    <details class="advanced-box">
-      <summary class="advanced-section-title">{{ props.fontOnly ? '高级字体格式' : '高级格式与分页' }}</summary>
-      <div class="advanced-body">
-        <div class="inspector-row-2">
-          <div class="setting-field">
-            <label :for="`${id}-latin`">西文字体覆盖</label>
-            <input
-              :id="`${id}-latin`"
-              v-model.trim="font.latinName"
-              :list="`${id}-latin-list`"
-              maxlength="100"
-              placeholder="如 Times New Roman"
-            />
-            <datalist :id="`${id}-latin-list`">
-              <option v-for="item in LATIN_FONT_OPTIONS" :key="item" :value="item" />
-            </datalist>
-          </div>
-
-          <div class="setting-field">
-            <label :for="`${id}-color`">文字颜色</label>
-            <div class="color-row">
-              <input
-                :id="`${id}-color`"
-                :value="font.color || '#141413'"
-                type="color"
-                class="color-swatch"
-                @input="font.color = ($event.target as HTMLInputElement).value.toUpperCase()"
-              />
-              <input
-                v-model.trim="font.color"
-                aria-label="文字颜色十六进制值"
-                type="text"
-                maxlength="7"
-                placeholder="留空不改"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div v-if="!props.fontOnly" class="inspector-row-2">
-          <div class="setting-field">
-            <label :for="`${id}-left-indent`">左缩进 (pt)</label>
-            <input
-              :id="`${id}-left-indent`"
-              :value="paragraph.leftIndent"
-              type="number"
-              min="0"
-              max="720"
-              step="0.5"
-              placeholder="留空不改"
-              @input="setNumber(paragraph, 'leftIndent', $event)"
-            />
-          </div>
-
-          <div class="setting-field">
-            <label :for="`${id}-right-indent`">右缩进 (pt)</label>
-            <input
-              :id="`${id}-right-indent`"
-              :value="paragraph.rightIndent"
-              type="number"
-              min="0"
-              max="720"
-              step="0.5"
-              placeholder="留空不改"
-              @input="setNumber(paragraph, 'rightIndent', $event)"
-            />
+      <div class="inspector-row-2">
+        <div class="setting-field">
+          <span>{{ props.fontOnly ? '字重' : '段落字重' }}</span>
+          <div class="tri-segment" role="group" aria-label="字重设置">
+            <button
+              type="button"
+              :class="{ 'is-active': toggleValue(font.bold) === '' }"
+              @click="setEmphasisValue('bold', '')"
+            >原样</button>
+            <button
+              type="button"
+              :class="{ 'is-active': toggleValue(font.bold) === 'off' }"
+              @click="setEmphasisValue('bold', 'off')"
+            >常规</button>
+            <button
+              type="button"
+              class="is-bold-glyph"
+              :class="{ 'is-active': toggleValue(font.bold) === 'on' }"
+              title="加粗"
+              @click="setEmphasisValue('bold', 'on')"
+            >B</button>
           </div>
         </div>
 
         <div class="setting-field">
-          <label :for="`${id}-underline`">下划线</label>
-          <select :id="`${id}-underline`" v-model="font.underline">
-            <option :value="undefined">保持原有</option>
-            <option value="None">无</option>
-            <option value="Single">单线</option>
-            <option value="Double">双线</option>
-            <option value="Dotted">点线</option>
-            <option value="Dash">虚线</option>
-            <option value="Wave">波浪线</option>
-          </select>
-        </div>
-        <div v-if="!props.fontOnly" class="inspector-row-2">
-          <div v-for="[key, label] in paginationFields" :key="key" class="setting-field">
-            <label :for="`${id}-${key}`">{{ label }}</label>
-            <select :id="`${id}-${key}`" :value="toggleValue(paragraph[key])" @change="setPagination(key, $event)">
-              <option value="">保持原有</option>
-              <option value="on">启用</option>
-              <option value="off">关闭</option>
-            </select>
+          <span>{{ props.fontOnly ? '字形' : '段落字形' }}</span>
+          <div class="tri-segment" role="group" aria-label="字形设置">
+            <button
+              type="button"
+              :class="{ 'is-active': toggleValue(font.italic) === '' }"
+              @click="setEmphasisValue('italic', '')"
+            >原样</button>
+            <button
+              type="button"
+              :class="{ 'is-active': toggleValue(font.italic) === 'off' }"
+              @click="setEmphasisValue('italic', 'off')"
+            >正体</button>
+            <button
+              type="button"
+              class="is-italic-glyph"
+              :class="{ 'is-active': toggleValue(font.italic) === 'on' }"
+              title="斜体"
+              @click="setEmphasisValue('italic', 'on')"
+            >I</button>
           </div>
         </div>
       </div>
-    </details>
+
+      <div class="setting-field">
+        <label :for="`${id}-underline`">下划线样式</label>
+        <select :id="`${id}-underline`" v-model="font.underline">
+          <option :value="undefined">保持原有</option>
+          <option value="None">无下划线</option>
+          <option value="Single">单实线</option>
+          <option value="Double">双实线</option>
+          <option value="Dotted">点线</option>
+          <option value="Dash">虚线</option>
+          <option value="Wave">波浪线</option>
+        </select>
+      </div>
+
+      <fieldset
+        v-if="!props.fontOnly && (font.bold !== undefined || font.italic !== undefined)"
+        class="inline-emphasis-setting"
+      >
+        <legend>段内局部强调策略</legend>
+        <label>
+          <input
+            type="radio"
+            :name="`${id}-emphasis`"
+            :checked="rule.preserveInlineEmphasis"
+            @change="rule.preserveInlineEmphasis = true"
+          />
+          保留局部加粗/斜体
+        </label>
+        <label>
+          <input
+            type="radio"
+            :name="`${id}-emphasis`"
+            :checked="!rule.preserveInlineEmphasis"
+            @change="delete rule.preserveInlineEmphasis"
+          />
+          按设置统一整段
+        </label>
+      </fieldset>
+    </div>
+
+    <!-- 2. 对齐、缩进与行距 -->
+    <template v-if="!props.fontOnly">
+      <div class="prop-group">
+        <div class="prop-group-label">段落排版</div>
+
+        <div class="setting-field">
+          <span>对齐方式</span>
+          <div class="word-toolbar">
+            <div class="word-btn-group is-align">
+              <button
+                type="button"
+                class="word-tool-btn"
+                :class="{ 'is-on': paragraph.alignment === 'Left' }"
+                title="左对齐"
+                aria-label="左对齐"
+                @click="toggleAlign('Left')"
+              >
+                <AlignLeft :size="14" />
+              </button>
+              <button
+                type="button"
+                class="word-tool-btn"
+                :class="{ 'is-on': paragraph.alignment === 'Centered' }"
+                title="居中对齐"
+                aria-label="居中对齐"
+                @click="toggleAlign('Centered')"
+              >
+                <AlignCenter :size="14" />
+              </button>
+              <button
+                type="button"
+                class="word-tool-btn"
+                :class="{ 'is-on': paragraph.alignment === 'Right' }"
+                title="右对齐"
+                aria-label="右对齐"
+                @click="toggleAlign('Right')"
+              >
+                <AlignRight :size="14" />
+              </button>
+              <button
+                type="button"
+                class="word-tool-btn"
+                :class="{ 'is-on': paragraph.alignment === 'Justified' }"
+                title="两端对齐"
+                aria-label="两端对齐"
+                @click="toggleAlign('Justified')"
+              >
+                <AlignJustify :size="14" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="inspector-row-2">
+          <div class="setting-field">
+            <label :for="`${id}-indent-mode`">首行缩进</label>
+            <select :id="`${id}-indent-mode`" v-model="indentMode">
+              <option value="keep">保持原样</option>
+              <option value="none">无缩进 (0)</option>
+              <option value="twoChars">缩进 2 字符</option>
+              <option value="customChars">自定义字符…</option>
+              <option value="custom">自定义磅值…</option>
+            </select>
+          </div>
+
+          <div class="setting-field">
+            <label :for="`${id}-spacing`">行距</label>
+            <select :id="`${id}-spacing`" v-model="spacingPreset">
+              <option value="keep">保持原样</option>
+              <option value="mul:1">单倍行距</option>
+              <option value="mul:1.25">1.25 倍</option>
+              <option value="mul:1.5">1.5 倍</option>
+              <option value="mul:2">2 倍</option>
+              <option value="fix:20">固定 20 磅</option>
+              <option value="fix:22">固定 22 磅</option>
+              <option value="fix:28">固定 28 磅（公文）</option>
+              <option value="custom-mul">自定义多倍…</option>
+              <option value="custom-fix">自定义固定…</option>
+              <option value="minimum">最小值…</option>
+            </select>
+          </div>
+        </div>
+
+        <div
+          v-if="['custom', 'customChars'].includes(indentMode) || ['custom-mul', 'custom-fix', 'minimum'].includes(spacingPreset)"
+          class="inspector-row-2"
+        >
+          <div v-if="indentMode === 'custom'" class="setting-field">
+            <label :for="`${id}-indent-val`">缩进值</label>
+            <div class="unit-input">
+              <input
+                :id="`${id}-indent-val`"
+                :value="paragraph.firstLineIndent"
+                type="number"
+                min="-720"
+                max="720"
+                step="0.5"
+                @input="setNumber(paragraph, 'firstLineIndent', $event)"
+              />
+              <span>pt</span>
+            </div>
+          </div>
+
+          <div v-if="indentMode === 'customChars'" class="setting-field">
+            <label :for="id + '-indent-chars'">缩进字符数</label>
+            <div class="unit-input">
+              <input
+                :id="id + '-indent-chars'"
+                :value="paragraph.firstLineIndentChars"
+                type="number"
+                min="-100"
+                max="100"
+                step="0.01"
+                @change="setNumber(paragraph, 'firstLineIndentChars', $event)"
+              />
+              <span>字</span>
+            </div>
+          </div>
+
+          <div v-if="spacingPreset === 'custom-mul'" class="setting-field">
+            <label :for="`${id}-mul-val`">行距倍数</label>
+            <div class="unit-input">
+              <input
+                :id="`${id}-mul-val`"
+                v-model.number="paragraph.lineSpacingMultiple"
+                type="number"
+                min="1"
+                max="10"
+                step="0.05"
+                required
+              />
+              <span>×</span>
+            </div>
+          </div>
+
+          <div v-if="spacingPreset === 'custom-fix'" class="setting-field">
+            <label :for="`${id}-fix-val`">固定行距</label>
+            <div class="unit-input">
+              <input
+                :id="`${id}-fix-val`"
+                v-model.number="paragraph.lineSpacing"
+                type="number"
+                min="1"
+                max="720"
+                step="0.5"
+                required
+              />
+              <span>pt</span>
+            </div>
+          </div>
+
+          <div v-if="spacingPreset === 'minimum'" class="setting-field">
+            <label :for="`${id}-min-line-val`">最小行距</label>
+            <div class="unit-input">
+              <input
+                :id="`${id}-min-line-val`"
+                v-model.number="paragraph.lineSpacingAtLeast"
+                type="number"
+                min="0.05"
+                max="720"
+                step="0.05"
+                required
+              />
+              <span>pt</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 段前段后距 -->
+        <div class="inspector-row-2">
+          <div class="setting-field">
+            <div class="field-top-bar">
+              <label :for="`${id}-before`">段前距</label>
+              <div class="mini-presets">
+                <button
+                  v-for="v in [0, 6, 12]"
+                  :key="`b-${v}`"
+                  type="button"
+                  :class="{ 'is-active': paragraph.spaceBefore === v }"
+                  @click="paragraph.spaceBefore = v"
+                >{{ v }}</button>
+              </div>
+            </div>
+            <div class="unit-input">
+              <input
+                :id="`${id}-before`"
+                :value="paragraph.spaceBefore"
+                type="number"
+                min="0"
+                max="720"
+                step="0.5"
+                placeholder="原样"
+                @input="setNumber(paragraph, 'spaceBefore', $event)"
+              />
+              <span>pt</span>
+            </div>
+          </div>
+
+          <div class="setting-field">
+            <div class="field-top-bar">
+              <label :for="`${id}-after`">段后距</label>
+              <div class="mini-presets">
+                <button
+                  v-for="v in [0, 6, 12]"
+                  :key="`a-${v}`"
+                  type="button"
+                  :class="{ 'is-active': paragraph.spaceAfter === v }"
+                  @click="paragraph.spaceAfter = v"
+                >{{ v }}</button>
+              </div>
+            </div>
+            <div class="unit-input">
+              <input
+                :id="`${id}-after`"
+                :value="paragraph.spaceAfter"
+                type="number"
+                min="0"
+                max="720"
+                step="0.5"
+                placeholder="原样"
+                @input="setNumber(paragraph, 'spaceAfter', $event)"
+              />
+              <span>pt</span>
+            </div>
+          </div>
+        </div>
+        <!-- 左右缩进（直接展开） -->
+        <div class="inspector-row-2">
+          <div class="setting-field">
+            <label :for="`${id}-left-indent`">左缩进</label>
+            <div class="unit-input">
+              <input
+                :id="`${id}-left-indent`"
+                :value="paragraph.leftIndent"
+                type="number"
+                min="0"
+                max="720"
+                step="0.5"
+                placeholder="原样"
+                @input="setNumber(paragraph, 'leftIndent', $event)"
+              />
+              <span>pt</span>
+            </div>
+          </div>
+
+          <div class="setting-field">
+            <label :for="`${id}-right-indent`">右缩进</label>
+            <div class="unit-input">
+              <input
+                :id="`${id}-right-indent`"
+                :value="paragraph.rightIndent"
+                type="number"
+                min="0"
+                max="720"
+                step="0.5"
+                placeholder="原样"
+                @input="setNumber(paragraph, 'rightIndent', $event)"
+              />
+              <span>pt</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. 分页控制（全部直出，无折叠） -->
+      <div class="prop-group is-last">
+        <div class="prop-group-label">分页控制</div>
+        <div class="pagination-list">
+          <div v-for="[key, label] in paginationFields" :key="key" class="pagination-row">
+            <span class="pagination-label">{{ label }}</span>
+            <div class="tri-segment is-compact" role="group" :aria-label="label">
+              <button
+                type="button"
+                :class="{ 'is-active': toggleValue(paragraph[key]) === '' }"
+                @click="setPaginationValue(key, '')"
+              >原样</button>
+              <button
+                type="button"
+                :class="{ 'is-active': toggleValue(paragraph[key]) === 'on' }"
+                @click="setPaginationValue(key, 'on')"
+              >开</button>
+              <button
+                type="button"
+                :class="{ 'is-active': toggleValue(paragraph[key]) === 'off' }"
+                @click="setPaginationValue(key, 'off')"
+              >关</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </template>
   </fieldset>
 </template>
 
 <style scoped>
-.inline-emphasis-setting {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  margin: 0;
-  padding: 6px 10px 8px;
-  border: 1px solid var(--studio-control-border);
-  border-radius: 8px;
-  font-size: 12px;
-}
-
-.inline-emphasis-setting input {
-  accent-color: var(--studio-accent);
-}
-
 .inspector-fields {
   border: 0;
   margin: 0;
@@ -538,7 +650,7 @@ function setPagination(key: typeof paginationFields[number][0], event: Event) {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 0;
 }
 
 .sr-only {
@@ -549,10 +661,175 @@ function setPagination(key: typeof paginationFields[number][0], event: Event) {
   overflow: hidden;
 }
 
+.prop-group {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--studio-border);
+}
+
+.prop-group:first-of-type {
+  padding-top: 2px;
+}
+
+.prop-group-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--studio-muted);
+}
+
 .inspector-row-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  gap: 9px;
+}
+
+.setting-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.setting-field > label,
+.setting-field > span {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--studio-muted);
+}
+
+.setting-field :is(select, input[type='text']) {
+  width: 100%;
+  height: 31px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--studio-control-border);
+  background: var(--studio-elevated-pill);
+  color: var(--studio-text);
+  font-size: 12px;
+  transition: border-color 0.14s ease;
+}
+
+.setting-field :is(select, input[type='text']):focus {
+  outline: none;
+  border-color: var(--studio-border-strong);
+}
+
+/* 带右侧等宽单位的精密数字框 */
+.unit-input {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 31px;
+  border-radius: 7px;
+  border: 1px solid var(--studio-control-border);
+  background: var(--studio-elevated-pill);
+  padding: 0 8px;
+  transition: border-color 0.14s ease;
+}
+
+.unit-input:focus-within {
+  border-color: var(--studio-border-strong);
+}
+
+.unit-input input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  border: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  color: var(--studio-text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.unit-input input:focus {
+  outline: none;
+}
+
+.unit-input span {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--studio-muted);
+  margin-left: 4px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+/* 三态紧凑分段控件（替代粗糙原生下拉） */
+.tri-segment {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  padding: 2px;
+  height: 31px;
+  border-radius: 7px;
+  background: var(--studio-control-bg);
+  border: 1px solid var(--studio-border);
+}
+
+.tri-segment.is-compact {
+  width: 128px;
+  height: 26px;
+}
+
+.tri-segment button {
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--studio-muted);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 0 4px;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.tri-segment button:hover {
+  color: var(--studio-text);
+}
+
+.tri-segment button.is-active {
+  background: var(--studio-elevated-pill);
+  border-color: var(--studio-control-border);
+  color: var(--studio-text);
+  box-shadow: 0 1px 2px rgba(17, 17, 20, 0.06);
+}
+
+.tri-segment button.is-bold-glyph {
+  font-family: var(--font-serif-display);
+  font-weight: 700;
+}
+
+.tri-segment button.is-italic-glyph {
+  font-family: var(--font-serif-display);
+  font-style: italic;
+}
+
+.inline-emphasis-setting {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--studio-border);
+  border-radius: 7px;
+  background: var(--studio-subtle);
+  font-size: 11.5px;
+  color: var(--studio-text);
+}
+
+.inline-emphasis-setting legend {
+  font-size: 10.5px;
+  color: var(--studio-muted);
+  padding: 0 4px;
+}
+
+.inline-emphasis-setting input {
+  accent-color: var(--studio-accent);
 }
 
 .field-top-bar {
@@ -562,94 +839,76 @@ function setPagination(key: typeof paginationFields[number][0], event: Event) {
   gap: 6px;
 }
 
-.field-hint {
+.field-top-bar label {
   font-size: 11px;
   font-weight: 500;
-  color: var(--studio-accent);
+  color: var(--studio-muted);
 }
 
 .mini-presets {
   display: inline-flex;
-  gap: 5px;
+  gap: 3px;
 }
 
 .mini-presets button {
   border: 0;
+  border-radius: 4px;
   background: transparent;
-  padding: 0 2px;
+  padding: 1px 4px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   color: var(--studio-muted);
+  transition: color 0.12s ease, background 0.12s ease;
 }
 
-.mini-presets button:hover {
+.mini-presets button:hover,
+.mini-presets button.is-active {
   color: var(--studio-accent);
+  background: var(--studio-accent-soft);
 }
 
-/* Word 风格紧凑图标工具条 */
 .word-toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px;
-  border-radius: 11px;
-  background: var(--studio-subtle);
-  border: 1px solid var(--studio-control-border);
-}
-
-.word-btn-group {
-  display: flex;
-  align-items: center;
-  gap: 3px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--studio-control-bg);
+  border: 1px solid var(--studio-border);
 }
 
 .word-btn-group.is-align {
   flex: 1;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
 }
 
 .word-tool-btn {
-  height: 30px;
-  min-width: 34px;
-  border-radius: 8px;
+  height: 27px;
+  border-radius: 5px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--studio-muted);
   display: inline-grid;
   place-items: center;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
 .word-tool-btn:hover {
-  background: var(--studio-control-hover);
   color: var(--studio-text);
 }
 
 .word-tool-btn.is-on {
-  background: var(--studio-accent-soft);
-  border-color: rgba(200, 35, 44, 0.3);
-  color: var(--studio-accent);
+  background: var(--studio-elevated-pill);
+  border-color: var(--studio-control-border);
+  color: var(--studio-text);
+  box-shadow: 0 1px 2px rgba(17, 17, 20, 0.06);
 }
 
-.advanced-box {
-  border-top: 1px solid var(--studio-border);
-  padding-top: 12px;
-}
-
-.advanced-section-title {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--studio-muted);
-  cursor: pointer;
-}
-
-.advanced-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding-top: 10px;
+.prop-group.is-last {
+  border-bottom: 0;
+  padding-bottom: 4px;
 }
 
 .color-row {
@@ -659,11 +918,32 @@ function setPagination(key: typeof paginationFields[number][0], event: Event) {
 }
 
 .color-swatch {
-  width: 34px !important;
-  height: 36px !important;
-  padding: 3px !important;
+  width: 31px !important;
+  height: 31px !important;
+  padding: 2px !important;
+  border-radius: 7px;
+  border: 1px solid var(--studio-control-border);
+  background: var(--studio-elevated-pill);
   flex-shrink: 0;
   cursor: pointer;
 }
 
+.pagination-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 4px;
+}
+
+.pagination-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pagination-label {
+  font-size: 11.5px;
+  color: var(--studio-text);
+}
 </style>

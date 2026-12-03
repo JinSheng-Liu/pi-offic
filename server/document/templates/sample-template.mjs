@@ -10,10 +10,29 @@ const sizeOverride = new RegExp(String.raw`^(?:把|将)?\s*(${Object.keys(roleId
 const preserve = '(?:保持(?:原样|不变)|保留原样|不改|不变|不动)'
 const page = '(?:分节(?:设置)?|页面(?:设置)?|纸张(?:设置)?|页边距|分栏)'
 const cover = new RegExp(`^(?:保留(?:原文)?封面(?:原样)?|封面${preserve}|(?:不改|不动)封面)$`, 'u')
-const preservePage = new RegExp(`^(?:保留(?:原文|原有)?${page}(?:原样)?|${page}${preserve}|(?:不改|不动)${page})$`, 'u')
+const preservePage = new RegExp(`^(?:保留(?:原文|原有|原)?${page}(?:原样)?|${page}${preserve}|(?:不改|不动)${page})$`, 'u')
 
 const coverFieldsRequest = /^(?:请\s*)?(?:(?:并且?|另外)\s*)?(?:修复|修正)封面字段断行$/u
 const captionListRequest=/^(?:请\s*)?(?:(?:并且?|另外)\s*)?更新图表清单页码$/u
+const removeTableCaptionPicturesRequest = /^(?:移除|删除)表题(?:中的?|附带的?)浮动截图$/u
+const keepPictureContent = /^(?:保留图片内容与尺寸|不删除、替换或缩放图片)$/u
+const keepPictureLayout = /^图片(?:位置|环绕|布局)保持原样$/u
+
+function templateRequestClauses(message) {
+  return message.normalize('NFKC').split(/[。；;，,！？!\r\n]+/u)
+    .map(clause => clause.trim().replace(/^请\s*/u,'').replace(/^(?:并且?|另外|但)\s*/u,''))
+    .filter(Boolean)
+}
+
+export function wantsTableCaptionPictureRemoval(message) {
+  const clauses = templateRequestClauses(message.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu,''))
+  if (!clauses.some(clause => removeTableCaptionPicturesRequest.test(clause))) return false
+  if (clauses.some(clause => keepPictureContent.test(clause) || keepPictureLayout.test(clause) ||
+      /^(?:不要|不可|不)\s*(?:移除|删除)(?:任何|所有)?(?:图片|截图|表题.*截图)$/u.test(clause))) {
+    throw problem('移除表题截图与保留图片的要求冲突，请明确保留或移除。',422)
+  }
+  return true
+}
 export const wantsCaptionListPages=message=>message.normalize('NFKC').replace(/“[^”]*”|「[^」]*」|"[^"]*"/gu,'').split(/[。；;，,!\r\n]+/u).some(c=>captionListRequest.test(c.trim())) && !/(?:保留|不改|不更新|不要更新)[^。；，\n]*图表清单|图表清单[^。；，\n]*(?:不变|原样)/u.test(message)
 
 const studioPageRefsRequest=/^(?:请\s*)?按\s*Studio\s*分页更新页码$/iu
@@ -41,14 +60,17 @@ export function sampleTemplateApplication(input, message) {
       !unresolvedRequirements.includes(directoryRuleGap) || template.rules.toc)) {
     throw problem('样板目录依据无效，请重新提取样板', 422)
   }
-  let preserveCover = false, preservePageLayout = false
+  let preserveCover = false, preservePageLayout = false, preservePictureLayout = false, preserveToc = false
+  const removeTableCaptionPictures = wantsTableCaptionPictureRemoval(message)
   const captionListPages=wantsCaptionListPages(message)
   const seen = new Map()
-  for (const raw of message.normalize('NFKC').split(/[。；;，,！？\r\n]+/u)) {
-    const clause = raw.trim().replace(/^请\s*/u,'').replace(/^(?:并且?|另外|但)\s*/u,'')
-    if (!clause || /^(?:按(?:照)?(?:右侧)?(?:样板|模板|样本文档)(?:排版|校排)|全文(?:排版|校排))$/u.test(clause)) continue
-    if (/^(?:保留图片内容与尺寸|不删除、替换或缩放图片|图片(?:位置|环绕|布局)保持原样)$/u.test(clause)) continue
+  for (const clause of templateRequestClauses(message)) {
+    if (/^(?:按(?:照)?(?:右侧)?(?:样板|模板|样本文档)(?:排版|校排)|全文(?:排版|校排))$/u.test(clause)) continue
+    if (keepPictureContent.test(clause)) continue
+    if (keepPictureLayout.test(clause)) { preservePictureLayout = true; continue }
+    if (removeTableCaptionPicturesRequest.test(clause)) continue
     if (captionListRequest.test(clause)) continue
+    if (/^(?:保留(?:原有|原)?目录(?:原样)?|(?:不改|不要更新)目录|目录(?:保持原样|保持不变|不变))$/u.test(clause)) { preserveToc = true; continue }
     if (cover.test(clause)) { preserveCover = true; continue }
     if (preservePage.test(clause)) { preservePageLayout = true; continue }
     if (new RegExp(`^封面(?:和|与|及)${page}${preserve}$`,'u').test(clause)) {
@@ -69,10 +91,12 @@ export function sampleTemplateApplication(input, message) {
   const skip = new Set()
   if (preservePageLayout || preserveCover) for (const id of ['page','furniture','pageNumbers','tableLayout']) skip.add(id)
   if (preserveCover) for (const id of ['numbering','toc']) skip.add(id)
+  if (preserveToc) skip.add('toc')
   return {template, omitted:input.omitted, unresolvedRequirements,
     requirementDetails:Object.fromEntries(Object.entries(requirementDetails).filter(([key])=>unresolvedRequirements.includes(key))),
-    unusableLinkedDirectory, frontMatterSource, preserveCover, preservePageLayout, captionListPages,
-    skip:[...skip].filter(id=>Object.hasOwn(template.rules,id)), fixedScope:{kind:'document'}, reviewPageLayout:true}
+    unusableLinkedDirectory, frontMatterSource, preserveCover, preservePageLayout, preservePictureLayout, preserveToc, captionListPages,
+    ...(removeTableCaptionPictures && {removeTableCaptionPictures:true}),
+    requiredRoles:[...seen.keys()], skip:[...skip].filter(id=>Object.hasOwn(template.rules,id)), fixedScope:{kind:'document'}, reviewPageLayout:true}
 }
 
 export function sampleCoverBoundary(data) {

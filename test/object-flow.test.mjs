@@ -1,11 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {paragraphDocument,withInlinePicture} from './helpers/docx-fixture.mjs'
+import {documentFixture,paragraph,paragraphDocument,table,withInlinePicture} from './helpers/docx-fixture.mjs'
 import {zipSync,unzipSync} from 'fflate'
 import {format,inspect} from '../server/engine.mjs'
 import {xml,W,A} from '../server/document/package.mjs'
 import {XMLSerializer} from '@xmldom/xmldom'
 import {fitCaptionedFigures,WP} from '../server/document/objects/object-flow.mjs'
+import { normalizeGroupedFigures } from '../server/document/objects/grouped-figure-flow.mjs'
+import { normalizeLegacyObjectFlow } from '../server/document/objects/template-legacy-flow.mjs'
 import {findMixedTocTitles} from '../server/document/directory/toc-layout.mjs'
 import { floatingPictureFixture, pictureName } from './helpers/floating-picture-fixture.mjs'
 import { canonical } from '../server/document/package.mjs'
@@ -201,4 +203,91 @@ test('top and bottom wrap changes only the selected wrap node and keeps vertical
   for(const name of Object.keys(parts).filter(name=>name!=='word/document.xml'))assert.deepEqual(unzipSync(bytes)[name],parts[name])
   assert.equal((await format(bytes,[op])).hasChanges,false)
   await assert.rejects(format(baseline,[{...op,objectIndices:[1]}]),/名称/u)
+})
+
+test('legacy caption in front of body text enters flow only when both branches agree', async () => {
+  const parts = unzipSync(withInlinePicture())
+  const source = new TextDecoder().decode(parts['word/document.xml'])
+  const box = text => `<w:txbxContent><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:txbxContent>`
+  const document = xml(parts['word/document.xml'])
+  const picture = document.getElementsByTagNameNS(WP,'inline')[0]
+  const height = picture.getElementsByTagNameNS(WP,'extent')[0].getAttribute('cy')
+  const caption = '图 12 系统截图'
+  const make = fallback => `<w:r><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
+    <mc:Choice Requires="wps" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:drawing>
+      <wp:anchor xmlns:wp="${WP}" behindDoc="0"><wp:positionV relativeFrom="paragraph"><wp:posOffset>${height}</wp:posOffset></wp:positionV><wp:wrapNone/>${box(caption)}</wp:anchor>
+    </w:drawing></mc:Choice><mc:Fallback>${box(fallback)}</mc:Fallback></mc:AlternateContent></w:r>`
+  const fixture = fallback => zipSync({...parts, 'word/document.xml':new TextEncoder().encode(
+    source.replace('</wp:inline></w:drawing></w:r></w:p>', `</wp:inline></w:drawing></w:r>${make(fallback)}</w:p><w:p><w:r><w:t>正文保持完整。</w:t></w:r></w:p>`))})
+  const input = fixture(caption)
+  assert.equal(normalizeLegacyObjectFlow(input, 1).affected, 0)
+  assert.equal(normalizeLegacyObjectFlow(fixture('不同的题注'), 0).affected, 0)
+  const saved = normalizeLegacyObjectFlow(input, 0)
+  assert.equal(saved.affected, 1)
+  assert.equal(normalizeLegacyObjectFlow(saved.bytes, 0).affected, 0)
+  const after = await inspect(saved.bytes)
+  assert.deepEqual(after.paragraphs.map(p=>p.text).filter(Boolean), [caption, '正文保持完整。'])
+  assert.equal(after.paragraphs[0].pagination.keepNext, true)
+  assert.equal(after.elements.images, 1)
+})
+
+test('explicit template cleanup detaches a table caption picture without editing the table or media', () => {
+  const MC='http://schemas.openxmlformats.org/markup-compatibility/2006'
+  const WPS='http://schemas.microsoft.com/office/word/2010/wordprocessingShape'
+  const VML='urn:schemas-microsoft-com:vml'
+  const parts=unzipSync(withInlinePicture())
+  const doc=xml(parts['word/document.xml'])
+  const picture=doc.getElementsByTagNameNS(WP,'inline')[0]
+  const pictureXml=new XMLSerializer().serializeToString(picture)
+  const textBox=`<w:txbxContent><w:p><w:r><w:drawing>${pictureXml}</w:drawing></w:r></w:p></w:txbxContent>`
+  const legacy=`<w:r><mc:AlternateContent xmlns:mc="${MC}" xmlns:wp="${WP}" xmlns:wps="${WPS}" xmlns:v="${VML}" xmlns:a="${A}">
+    <mc:Choice Requires="wps"><w:drawing><wp:anchor behindDoc="0"><wp:positionV relativeFrom="paragraph"/><wp:wrapNone/>
+      <a:graphic><a:graphicData uri="${WPS}"><wps:wsp><wps:spPr><a:prstGeom prst="rect"/></wps:spPr>${textBox}</wps:wsp></a:graphicData></a:graphic>
+    </wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape>${textBox}</v:shape></w:pict></mc:Fallback>
+  </mc:AlternateContent></w:r>`
+  const content=`<w:p><w:r><w:t>表 1 数据</w:t></w:r>${legacy}</w:p>${table([['字段','值'],['id','3']])}${paragraph('其他内容')}`
+  const replaceBody=value=>{
+    const source=new TextDecoder().decode(parts['word/document.xml'])
+    return zipSync({...parts,'word/document.xml':new TextEncoder().encode(source.replace(/<w:body>[\s\S]*?(<w:sectPr)/u,`<w:body>${value}$1`))})
+  }
+  const source=replaceBody(content)
+  const read=bytes=>xml(unzipSync(bytes)['word/document.xml'])
+  const passive=normalizeLegacyObjectFlow(source,0)
+  assert.equal(passive.affected,1)
+  assert.equal(read(passive.bytes).getElementsByTagNameNS(WP,'inline').length,1)
+  const active=normalizeLegacyObjectFlow(source,0,undefined,{removeTableCaptionPictures:true})
+  assert.equal(read(active.bytes).getElementsByTagNameNS(WP,'inline').length,0)
+  assert.equal(active.verification.removedTableCaptionPictures,1)
+  assert.equal(canonical(read(active.bytes).getElementsByTagNameNS(W,'tbl')[0]),canonical(read(source).getElementsByTagNameNS(W,'tbl')[0]))
+  for(const [name,bytes] of Object.entries(parts))if(name!=='word/document.xml')assert.deepEqual(unzipSync(active.bytes)[name],bytes)
+  const noTable=replaceBody(content.replace(/<w:tbl>[\s\S]+?<\/w:tbl>/u,paragraph('浮图旁边没有表格')))
+  assert.equal(normalizeLegacyObjectFlow(noTable,0,undefined,{removeTableCaptionPictures:true}).affected,0)
+  assert.equal(normalizeLegacyObjectFlow(active.bytes,0,undefined,{removeTableCaptionPictures:true}).affected,0)
+})
+
+test('editable grouped figure keeps its children and caption when it moves into page flow', async () => {
+  const mc='http://schemas.openxmlformats.org/markup-compatibility/2006'
+  const wpg='http://schemas.microsoft.com/office/word/2010/wordprocessingGroup'
+  const vml='urn:schemas-microsoft-com:vml'
+  const box=text=>`<w:txbxContent><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:txbxContent>`
+  const anchor=(graphic, fallback, width, height)=>`<w:p><w:r><mc:AlternateContent xmlns:mc="${mc}" xmlns:wp="${WP}" xmlns:wpg="${wpg}" xmlns:v="${vml}">
+    <mc:Choice Requires="wpg"><w:drawing><wp:anchor behindDoc="0"><wp:positionV relativeFrom="paragraph"><wp:posOffset>1</wp:posOffset></wp:positionV><wp:extent cx="${width}" cy="${height}"/><wp:wrapNone/><wp:docPr id="3" name="Diagram"/>${graphic}</wp:anchor></w:drawing></mc:Choice>
+    <mc:Fallback><w:pict>${fallback}</w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>`
+  const graphic=height=>`<a:graphic xmlns:a="${A}"><a:graphicData uri="${wpg}"><wpg:wgp><wpg:grpSpPr><a:xfrm><a:ext cx="6100000" cy="${height}"/></a:xfrm></wpg:grpSpPr><wpg:wsp>${box('Flowchart node')}</wpg:wsp></wpg:wgp></a:graphicData></a:graphic>`
+  const fixture=(fallback='图 8 流程图',height=2400000)=>documentFixture(anchor(graphic(height),`<v:group style="position:absolute;width:480pt;height:189pt"><v:rect><v:textbox>${box('Flowchart node')}</v:textbox></v:rect></v:group>`,6100000,height)+ '<w:p/>'+anchor(box('图 8 流程图'),`<v:shape><v:textbox>${box(fallback)}</v:textbox></v:shape>`,1000000,100000)+paragraph('保留后文。'))
+  const bytes=fixture()
+  const outcome=normalizeGroupedFigures(bytes,0)
+  assert.equal(outcome.count,1)
+  assert.equal(normalizeGroupedFigures(outcome.bytes,0).count,0)
+  assert.equal(normalizeGroupedFigures(bytes,1).count,0)
+  assert.equal(normalizeGroupedFigures(fixture('不同题注'),0).count,0)
+  assert.equal(normalizeGroupedFigures(fixture('图 8 流程图',12000000),0).count,0)
+  const parsed=xml(unzipSync(outcome.bytes)['word/document.xml'])
+  assert.equal(parsed.getElementsByTagNameNS(wpg,'wsp').length,1)
+  assert.equal(parsed.getElementsByTagNameNS(vml,'group').length,1)
+  assert.equal(parsed.getElementsByTagNameNS(WP,'inline').length,1)
+  assert.equal(parsed.getElementsByTagNameNS(WP,'anchor').length,0)
+  const data=await inspect(outcome.bytes)
+  assert.equal(data.paragraphs[0].pagination.keepNext,true)
+  assert.deepEqual(data.paragraphs.slice(1).map(p=>p.text),['图 8 流程图','保留后文。'])
 })

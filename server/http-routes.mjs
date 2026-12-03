@@ -24,6 +24,7 @@ export function createHttpRoutes({
   modelSettings,
   configuredModel,
   publicModelSettings,
+  accountClient,
   activeTasks,
   initializing,
   sessions,
@@ -39,26 +40,10 @@ export function createHttpRoutes({
   sendEvent,
   startMutation,
 }) {
-  // 顺序请求复用同一修订的候选稿，避免反复解包和绑定目录域。
-  const directoryPlans = new Map()
-  function directoryPlan(id, revision, bytes) {
-    const key = `${id}/${revision}`
-    if (directoryPlans.has(key)) return directoryPlans.get(key)
-    if (directoryPlans.size >= 2) directoryPlans.delete(directoryPlans.keys().next().value)
-    const plan = runDocumentJob('directory-prepare', { bytes, includeBytes: true }).catch(error => {
-      if (directoryPlans.get(key) === plan) directoryPlans.delete(key)
-      throw error
-    })
-    directoryPlans.set(key, plan)
-    return plan
-  }
+
 
   function createApiMiddleware({ staticRoot } = {}) {
     return async (req, res, next = () => { res.writeHead(404); res.end() }) => {
-      const origin = req.headers.origin
-      if (origin && origin !== `http://${req.headers.host}` && origin !== `https://${req.headers.host}`) return json(res, 403, { error: '不允许跨站访问本地文档服务' })
-      const hostname = String(req.headers.host || '').split(':')[0]
-      if (!['127.0.0.1', 'localhost', '['].includes(hostname)) return json(res, 403, { error: '无效的本地服务地址' })
       const pathname = new URL(req.url, 'http://127.0.0.1').pathname
       if (!pathname.startsWith(api)) {
         if (staticRoot && req.method === 'GET' && !pathname.startsWith('/@') && !pathname.includes('..')) {
@@ -104,7 +89,15 @@ export function createHttpRoutes({
           const inspected = await inspect(bytes)
           const specification = readTemplateSpecification(inspected)
           const settings = { ...modelSettings }
-          if (!localSample) await supplementTemplateSpecification(specification, settings, configuredModel(settings))
+          if (!localSample && specification.pending.length) {
+            if (accountClient) {
+              const model = await accountClient.requireUser(req).catch(() => undefined)
+              if (model) settings.model = model
+              else settings.apiKey = ''
+              settings.fetch = accountClient.modelFetch(req)
+            }
+            await supplementTemplateSpecification(specification, settings, configuredModel(settings))
+          }
           const extracted = extractTemplateFromInspection(inspected, name, bytes, specification)
           if (sampleFrontMatterRegions(bytes).length) extracted.frontMatterSource = await store.saveSampleSource(bytes)
           if (localSample) return json(res,200,{ name:extracted.name, rules:extracted.rules,
@@ -129,9 +122,10 @@ export function createHttpRoutes({
           }
           throw problem('模板请求方法不支持', 405)
         }
-        if (req.method === 'GET' && pathname === `${api}/health`) return json(res, 200, { ok: true, capabilities: ['east-asian-fonts', 'text-range-format', 'pagination-flags', 'mixed-text-ranges', 'explicit-line-spacing', 'latin-font-slot', 'document-commit-events', 'single-working-document', 'skill-catalog-v1', 'structural-body-exclusions', 'directory-page-export'], modelConfigured: Boolean(modelSettings.apiKey), testMode: process.env.PI_DOCX_TEST_MODE === '1' })
+        if (req.method === 'GET' && pathname === `${api}/health`) return json(res, 200, { ok: true, capabilities: ['east-asian-fonts', 'text-range-format', 'pagination-flags', 'mixed-text-ranges', 'explicit-line-spacing', 'latin-font-slot', 'document-commit-events', 'single-working-document', 'skill-catalog-v1', 'structural-body-exclusions', 'locked-sample-execution', 'template-target-readback', 'native-toc-page-cache'], modelConfigured: (await publicModelSettings()).configured, testMode: process.env.DOCX_TEST_MODE === '1' })
         if (req.method === 'GET' && pathname === `${api}/settings/model`) return json(res, 200, await publicModelSettings())
         if (req.method === 'PUT' && pathname === `${api}/settings/model`) {
+          if (accountClient) throw problem('内置模型由管理员配置', 403)
           if ((activeTasks.size > 0 || initializing.size > 0)) throw problem('AI 任务运行期间不能切换模型设置', 409)
           const settings = await readJson(req)
           if ((activeTasks.size > 0 || initializing.size > 0)) throw problem('AI 任务运行期间不能切换模型设置', 409)
@@ -160,10 +154,10 @@ export function createHttpRoutes({
           const meta = await store.create(url.searchParams.get('name') || undefined, bytes)
           return json(res, 201, privateMetadata(meta))
         }
-        const match = pathname.match(/^\/api\/documents\/([a-f0-9-]{36})(?:\/(file|directory-pages|outline|validate|format|style-impact|style-update|chat|pause|task))?$/)
+        const match = pathname.match(/^\/api\/documents\/([a-f0-9-]{36})(?:\/(file|outline|validate|format|style-impact|style-update|chat|pause|task|toc-pages))?$/)
         if (!match) throw problem('API 路径不存在', 404)
         const [, id, action] = match
-        if (['PUT', 'POST'].includes(req.method) && ['file', 'format', 'style-impact', 'style-update'].includes(action) && activeTasks.has(id)) throw problem('请等待该文档的校排任务暂停或结束', 409)
+        if (['PUT', 'POST'].includes(req.method) && ['file', 'format', 'style-impact', 'style-update','toc-pages'].includes(action) && activeTasks.has(id)) throw problem('请等待该文档的校排任务暂停或结束', 409)
         if (req.method === 'GET' && !action) return json(res, 200, privateMetadata(await documentForReopen(id)))
         if (req.method === 'DELETE' && !action) {
           if (activeTasks.has(id) || initializing.has(id)) throw problem('该文档正在执行 AI 任务，请先停止任务', 409)
@@ -201,38 +195,6 @@ export function createHttpRoutes({
           const snapshot = await store.readSnapshot(id, requested)
           res.writeHead(200, { 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'cache-control': 'no-store', 'x-document-revision': String(snapshot.revision) }); return res.end(snapshot.bytes)
         }
-        if (action === 'directory-pages' && ['GET', 'POST'].includes(req.method)) {
-          const expected = Number(url.searchParams.get('revision'))
-          if (!Number.isSafeInteger(expected) || expected < 1) throw problem('导出目录页码需要工作稿版本')
-          const { bytes, revision } = await store.readSnapshot(id, expected)
-          if (req.method === 'GET') {
-            const includeBytes = url.searchParams.get('prepared') === '1'
-            const { bytes: preparedBytes, boundCaptionAnchors, nativeCaptionAnchors, ...plan } = await directoryPlan(id, revision, bytes)
-            if (!includeBytes) return json(res, 200, { ...plan, revision })
-            if ((await store.metadata(id)).revision !== revision) throw problem('工作稿已更新，请同步后重新导出', 409)
-            res.writeHead(200, {
-              'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-              'cache-control': 'no-store',
-              'x-document-revision': String(revision),
-            })
-            return res.end(preparedBytes)
-          }
-          const evidence = await readJson(req)
-          const plan = await directoryPlan(id, revision, bytes)
-          const result = await runDocumentJob('directory-write', { bytes, evidence, plan })
-          // 后台计算期间可能有另一个窗口提交了新版。
-          if ((await store.metadata(id)).revision !== revision) throw problem('工作稿已更新，请同步后重新导出', 409)
-          res.writeHead(200, {
-            'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            'cache-control': 'no-store',
-            'x-document-revision': String(revision),
-            'x-directory-pages-checked': String(result.checked),
-            'x-directory-pages-changed': String(result.changed),
-            'x-caption-pages-checked': String(result.captionListChecked ?? 0),
-            'x-directory-prepared': String(result.prepared),
-          })
-          return res.end(result.bytes)
-        }
         if (req.method === 'GET' && ['outline', 'validate'].includes(action)) {
           const expected = url.searchParams.has('revision') ? Number(url.searchParams.get('revision')) : undefined
           const { bytes, revision, validation } = await store.readSnapshot(id, expected)
@@ -255,25 +217,36 @@ export function createHttpRoutes({
           let internalVisual=false
           const messages = session.sessionManager.buildSessionContext().messages
             .filter(message => message.role === 'user' || message.role === 'assistant')
-            .map(message => ({ role: message.role, timestamp:message.timestamp, text: typeof message.content === 'string'
+            .map(message => ({ role: message.role, timestamp:message.timestamp,
+              toolTurn: message.role==='assistant' && message.stopReason==='toolUse', text: typeof message.content === 'string'
               ? message.content : message.content.filter(part => part.type === 'text').map(part => part.text).join(''),
             })).reduce((out,message)=>{
               if(message.role==='user')internalVisual=/^\[宿主(?:视觉收尾|版面复核)：/u.test(message.text)
               if(internalVisual)return out
               if (message.role === 'assistant') message.text = publicReplyText(message.text)
+              const last = out.at(-1)
               if (message.role==='user'&&/^\[宿主任务检查：/u.test(message.text)) {
-                while (out.at(-1)?.role==='assistant') out.pop()
-              } else if (message.text) out.push(message)
+                while (out.at(-1)?.role==='assistant' && !out.at(-1).updates?.length) out.pop()
+                if (out.at(-1)?.role==='assistant') out.at(-1).text = ''
+              } else if (message.toolTurn && message.text.trim()) {
+                // 只恢复模型公开发出的工具前说明，私有内容块不会进入此投影。
+                const reply = last?.role==='assistant' && !last.text ? last : {role:'assistant',text:'',updates:[]}
+                if (reply !== last) out.push(reply)
+                reply.updates.push(message.text.trim())
+              } else if (message.text) {
+                if (message.role==='assistant' && last?.role==='assistant' && !last.text) last.text=message.text
+                else out.push(message)
+              }
               return out
             },[])
-            .map(({timestamp,...message}) => {
+            .map(({timestamp,toolTurn,...message}) => {
               if (message.role !== 'user') return message
               const {text,template:legacyTemplate} = parseUserMessage(message.text,priorUserTexts)
               const template=requestTemplates.get(JSON.stringify([timestamp,message.text])) ?? legacyTemplate
               if (text) priorUserTexts.push(text)
               return template ? { ...message, text, template } : { ...message, text }
             })
-            .filter(message => message.text)
+            .filter(message => message.text || message.updates?.length)
           const task=await readTaskResult(store.folder(id))
           const document = await documentForReopen(id, task)
           const { activeTask, closedTask, revision } = document
@@ -312,6 +285,10 @@ export function createHttpRoutes({
             }
           }
           return json(res, 200, { messages, templateResult })
+        }
+        if (req.method === 'PUT' && action === 'toc-pages') {
+          const {pages} = await readJson(req) ?? {}
+          return json(res, 200, privateMetadata(await store.saveTocPages(id, currentRevision(req), pages)))
         }
         if (req.method === 'PUT' && action === 'file') {
           const bytes = await readBody(req, 20 * 1024 * 1024)
@@ -352,7 +329,7 @@ export function createHttpRoutes({
         throw problem('API 操作不存在', 404)
       } catch (error) {
         if (!res.headersSent && !res.destroyed) json(res, error.status || 500, { error: error.message || '内部错误' })
-        else if (!res.destroyed) { sendEvent(res, 'error', { message: error.message || 'AI 任务失败' }); res.end() }
+        else if (!res.destroyed) { sendEvent(res, 'error', { message: error.message || 'AI 任务失败', status: error.status }); res.end() }
       } finally { finishMutation?.() }
     }
   }

@@ -26,7 +26,7 @@ export function openWordParts(parts) {
   let changed = false
   return {
     rels,
-    register(path, kind) {
+    register(path, kind, contentType = `application/vnd.openxmlformats-officedocument.wordprocessingml.${kind}+xml`) {
       let counter = 1
       while (ids.has(`rIdPi${counter}`)) counter++
       const id = `rIdPi${counter}`
@@ -38,7 +38,7 @@ export function openWordParts(parts) {
       rels.documentElement.appendChild(rel)
       const type = types.createElementNS(CT, 'Override')
       type.setAttribute('PartName', '/' + path)
-      type.setAttribute('ContentType', `application/vnd.openxmlformats-officedocument.wordprocessingml.${kind}+xml`)
+      type.setAttribute('ContentType', contentType)
       if (![...types.getElementsByTagNameNS(CT, 'Override')].some(node => node.getAttribute('PartName') === '/' + path)) types.documentElement.appendChild(type)
       changed = true
       return id

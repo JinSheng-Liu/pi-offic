@@ -69,6 +69,18 @@ export async function applyTemplateStructure({ store, id, revision, application,
       if (!tableCount) return noTarget('未找到符合条件的正文表格。')
       const failures = new Map()
       let current = data
+      const widthsToFit = operations.filter(operation => operation.scope === 'fitTableWidth' && !auditedOperation(data, operation))
+      if (widthsToFit.length > 1) {
+        try {
+          const result = await store.workflow.execute(id, revision, {kind:'template-table-widths',operations:widthsToFit}, signal)
+          revision = result.document.revision
+          current = await inspect(await read())
+        } catch (error) {
+          signal?.throwIfAborted()
+          if (error.status !== 422) throw error
+          // 复杂表格使批次无法写入时，保留现有逐表诊断与部分成功的行为。
+        }
+      }
       for (const operation of operations) {
         signal?.throwIfAborted()
         try {
@@ -124,7 +136,8 @@ export async function applyTemplateStructure({ store, id, revision, application,
       || application.results.some(result => result.id !== 'toc' && !['addressed', 'notApplicable'].includes(result.state))) {
       return requiresDecision('等待其他格式或结构规则完成，再刷新目录。')
     }
-    const result = await executeNativeToc(store, id, { revision, mode: 'refresh', levels: rule.levels }, signal)
+    const result = await executeNativeToc(store, id, { revision, mode: 'refresh', levels: rule.levels,
+      sampleSourceHash: application.frontMatterSource }, signal)
     revision = result.revision
     application.tocRevision = revision
     application.tocPageFields = result.directory.pageFields === result.directory.resolvedLinks ? result.directory.pageFields : 0

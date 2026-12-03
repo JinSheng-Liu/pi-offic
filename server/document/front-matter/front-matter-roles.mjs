@@ -8,6 +8,12 @@ export function statementRole(text) {
   return statementTitles.find(([, pattern]) => pattern.test(normalized))?.[0]
 }
 
+const panelHeading = /^(?:[\p{Script=Han}\p{Script=Latin}\d·]{0,30}(?:答辩委员会成员名单|评审委员会成员名单)|(?:thesis|dissertation|defen[cs]e)?(?:committee|panel)members)$/iu
+
+export function isFrontPanelHeading(text) {
+  return panelHeading.test(text.normalize('NFKC').replace(/\s+/gu, ''))
+}
+
 const signatureBoundary = /^(?:以下无正文|以下为签署页|签署页|签字盖章页|signature page)$/iu
 const signedField = /^(?:\((?:签字|签名|签章|盖章)\)|(?:法定代表人(?:或授权(?:委托人|代表))?|授权(?:委托人|代表)|签字|签字人|签名|签章|盖章|signature|signed by)\s*:)/iu
 const partyOrDate = /^(?:(?:[甲乙丙丁]方|签署日期|签约日期|签约地点|日期|party [a-d]|date)\s*:|[\d_]*年[\d_]*月[\d_]*日$)/iu

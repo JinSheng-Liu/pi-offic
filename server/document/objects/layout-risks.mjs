@@ -1,6 +1,7 @@
 import { W } from '../package.mjs'
 import {flowTarget,picturePlacement} from './object-flow.mjs'
 import {findMixedTocTitles} from '../directory/toc-layout.mjs'
+import { inspectSourceGraphicRisks } from './source-graphic-risks.mjs'
 const WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing'
 
 // Structural risk signals, not proof of a rendered collision. XML object indices
@@ -30,6 +31,9 @@ export function inspectLayoutRisks(document) {
   const noWrap = floatingObjects.filter(o=>o.wrap==='wrapNone').length
   const textBoxes = floatingObjects.filter(o=>o.textBoxCount>0).length
   const warnings = []
+  const sourceGraphics = inspectSourceGraphicRisks(document)
+  if (sourceGraphics.length) warnings.push({code:'SOURCE_GRAPHIC_FRAGMENTS',count:sourceGraphics.length,
+    message:'发现疑似图形转档残留。已保留原文；请提供完整原图或原版文档以便核对恢复。'})
   const mixedTocTitleIndices=findMixedTocTitles(document)
   if(mixedTocTitleIndices.length)warnings.push({code:'TOC_MIXED_TITLE',count:mixedTocTitleIndices.length,message:'目录标题与目录域共用段落，存在标题拆分和分页异常风险；规范目录前先分离标题并重新读取索引。'})
   const body=document.getElementsByTagNameNS(W,'body')[0]

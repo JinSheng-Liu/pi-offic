@@ -81,13 +81,26 @@ test('pagination visits every paragraph once and rejects invalid targets', () =>
     offset = page.pagination.nextOffset
   } while (offset !== null)
   assert.deepEqual(seen, Array.from({length:103}, (_, i) => i))
-  assert.equal(projectInspection(data, {view:'summary'}).pagination.complete, false)
+  const summary = projectInspection(data, {view:'summary'})
+  assert.equal(summary.pagination.complete, false)
+  assert.equal(summary.items.length, 0)
+  assert.equal(summary.recommendations.candidates.length, 0)
   assert.deepEqual(projectInspection(data, {indices:[99,2]}).items.map(p => p.index), [99,2])
   assert.throws(() => projectInspection(data, {indices:[103]}))
   assert.throws(() => projectInspection(data, {view:'tables',indices:[0]}))
   assert.throws(() => projectInspection(data, {limit:1000}))
   assert.throws(() => projectInspection(data, {view:'__proto__'}))
 })
+test('paragraph search returns only matching text with stable document indices and pagination', () => {
+  const data = document(['普通正文', '第一章   项目概况', '附件清单', '第二章 项目概况'])
+  const first = projectInspection(data, {query:'项目概况',limit:1})
+  assert.deepEqual(first.items.map(item=>item.index),[1])
+  assert.equal(first.pagination.nextOffset,1)
+  assert.deepEqual(projectInspection(data, {query:'项目概况',offset:1}).items.map(item=>item.index),[3])
+  assert.deepEqual(projectInspection(data, {query:'不存在的段落'}).items,[])
+  assert.throws(()=>projectInspection(data, {query:'项目概况',indices:[0]}), /段落/)
+})
+
 test('caption target indexes remain a separate namespace', () => {
   const data = document(['图'])
   data.captionTargets.figures = [{index:24,floating:true}]

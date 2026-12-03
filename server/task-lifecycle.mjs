@@ -1,17 +1,16 @@
 export const isClosedTaskItem = item => ['addressed', 'notApplicable'].includes(item.state)
 export const tocPageNumbersId = 'toc-page-numbers'
-export const tocPageNumbersReason = '导出时，Studio 会尝试按自身分页重算可定位的目录页码。'
+export const tocPageNumbersReason = '当前版本不重算目录实际页码。'
 
 export function currentTaskGuidance(task) {
   if (task.checklist?.stopReason !== 'awaiting-download') return task.guidance
-  return task.checklist.items.some(item => item.id === tocPageNumbersId)
-    ? tocPageNumbersReason : '可直接导出已保存的 DOCX。'
+  return '可直接导出已保存的 DOCX。'
 }
 
 export function currentChecklistItem(item) {
   if (item.id === 'template-cover-pagination') return null
   if (item.id !== tocPageNumbersId || isClosedTaskItem(item)) return item
-  return {...item, reason:tocPageNumbersReason}
+  return {...item, state:'blocked', reason:tocPageNumbersReason}
 }
 
 export function taskLifecycleState(result) {

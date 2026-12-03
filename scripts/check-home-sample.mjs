@@ -6,8 +6,11 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { documentFixture, richParagraph, paragraphDocument } from '../test/helpers/docx-fixture.mjs'
 import { readOoxmlDocument } from '../server/document/ooxml-reader.mjs'
+import { M } from '../server/document/package.mjs'
+import { linkedDirectoryFixture } from '../test/helpers/linked-directory-fixture.mjs'
+import { refreshLinkedTocPages } from '../server/document/directory/linked-toc-pages.mjs'
 
-const root = await mkdtemp(join(process.env.PI_SCRATCH_DIR || tmpdir(),'home-sample-'))
+const root = await mkdtemp(join(process.env.QA_SCRATCH_DIR || tmpdir(),'home-sample-'))
 const type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 const secret = 'Synthetic sample text never sent to model'
 const requests = []
@@ -27,14 +30,14 @@ try {
     res.end(frame(delta,null)+frame({},used?'stop':'tool_calls')+'data: [DONE]\n\n')
   }).listen(0,'127.0.0.1')
   await once(model,'listening')
-  Object.assign(process.env,{PI_DOCX_DATA_DIR:root,OPENAI_API_KEY:'local-test-only',PI_API_BASE_URL:`http://127.0.0.1:${model.address().port}/v1`,PI_MODEL:'test'})
+  Object.assign(process.env,{DOCX_DATA_DIR:root,MODEL_API_KEY:'local-test-only',MODEL_BASE_URL:`http://127.0.0.1:${model.address().port}/v1`,MODEL_ID:'test'})
   const {createApiMiddleware}=await import('../server/api.mjs')
   app=createServer(createApiMiddleware({staticRoot:resolve(process.argv[2] || 'dist')})).listen(0,'127.0.0.1')
   await once(app,'listening')
   const origin=`http://127.0.0.1:${app.address().port}`
   const get=path=>fetch(`${origin}/api/${path}`).then(r=>r.json())
-  const {chromium}=await import(process.env.PI_PLAYWRIGHT_CORE || 'playwright-core')
-  browser=await chromium.launch({executablePath:process.env.PI_CHROME,headless:true,args:['--disable-background-networking']})
+  const {chromium}=await import(process.env.PLAYWRIGHT_CORE_PATH || 'playwright-core')
+  browser=await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true,args:['--disable-background-networking']})
   const page=await browser.newPage({viewport:{width:1440,height:920},acceptDownloads:true})
   const errors=[]
   page.on('pageerror',error=>errors.push(error.message))
@@ -51,55 +54,37 @@ try {
   const sampleFile=documentFixture(richParagraph(secret,'<w:jc w:val="center"/>','<w:sz w:val="40"/>'))
   const [left,right,chat]=await Promise.all([target.boundingBox(),sample.boundingBox(),input.boundingBox()])
   assert.ok(left.x<right.x && Math.abs(left.y-right.y)<5 && Math.abs(left.height-right.height)<1 && chat.y>=Math.max(left.y+left.height,right.y+right.height))
-  const [leftFrame,rightFrame,promptFrame] = await Promise.all([
-    target.locator('.slot-panel').boundingBox(),
-    sample.locator('.slot-panel').boundingBox(),
-    page.locator('.home-prompt-body').boundingBox(),
-  ])
-  assert.ok(Math.abs(leftFrame.x-promptFrame.x)<1 && Math.abs(leftFrame.width-rightFrame.width)<1)
-  assert.ok(Math.abs(rightFrame.x+rightFrame.width-promptFrame.x-promptFrame.width)<1)
-  async function checkCardActions(view, belowTitle) {
-    const actions=await view.locator('.home-file-slot .slot-head-link').evaluateAll(buttons=>buttons.map(button=>{
-      const header=button.closest('.slot-head')
-      const label=header.querySelector('.slot-head-label').getBoundingClientRect()
-      const action=button.getBoundingClientRect()
-      return { y:action.y, rightGap:header.getBoundingClientRect().right-action.right, below:action.top>=label.bottom }
-    }))
-    assert.equal(actions.length,2)
-    assert.ok(actions.every(action=>Math.abs(action.rightGap)<1 && action.below===belowTitle))
-    assert.ok(Math.abs(actions[0].y-actions[1].y)<1)
+  // 核对控件仍位于各自文件夹内，不绑定具体装饰节点。
+  async function checkSlotActions(view) {
+    for (const [label, action] of [['待修改文档','新建空白文稿'], ['排版模板','从模板库选择']]) {
+      const group = view.getByRole('group',{name:label,exact:true})
+      const [bounds, button] = await Promise.all([group.boundingBox(),group.getByRole('button',{name:action,exact:true}).boundingBox()])
+      assert.ok(bounds && button && button.x>=bounds.x-1 && button.x+button.width<=bounds.x+bounds.width+1)
+    }
   }
-  await checkCardActions(page,false)
-  const emptyPage = await target.locator('.slot-drop-area').boundingBox()
-  assert.ok(emptyPage.width>=195 && Math.abs(emptyPage.width/emptyPage.height-210/297)<0.01)
-  for (const group of [target, sample]) {
-    const frame = await group.locator('.slot-panel').evaluate(el => {
-      const style = getComputedStyle(el)
-      return { border: style.borderTopWidth, background: style.backgroundColor }
-    })
-    assert.deepEqual(frame, { border: '1px', background: 'rgba(0, 0, 0, 0)' })
-  }
+  await checkSlotActions(page)
   const picker=page.waitForEvent('filechooser')
-  const uploadTemplate=sample.getByRole('button',{name:'上传样稿',exact:true})
+  const uploadTemplate=sample.getByRole('button',{name:'上传参考文档',exact:true})
   await uploadTemplate.press('Enter')
   await (await picker).setFiles({name:sampleName,mimeType:type,buffer:Buffer.from(sampleFile)})
-  await sample.getByRole('button',{name:'更换排版模板',exact:true}).waitFor()
+  await sample.getByRole('button',{name:/^更换排版模板（当前：/u}).waitFor()
   await choose(sample,'错误格式.txt',Buffer.from('wrong format'))
   await sample.getByRole('alert').filter({hasText:'20 MB'}).waitFor()
   assert.equal(await target.getByRole('alert').count(),0)
   await sample.getByText(sampleName,{exact:true}).waitFor()
-  assert.equal(await page.getByRole('button',{name:'请先选待改文稿',exact:true}).isDisabled(),true)
+  await page.getByText('请先选择要排版的文档。',{exact:true}).waitFor()
+  assert.equal(await page.getByRole('button',{name:'发送',exact:true}).isDisabled(),true)
   await sample.getByRole('button',{name:'移除排版模板',exact:true}).click()
   assert.equal(await uploadTemplate.evaluate(el=>document.activeElement===el),true)
   assert.equal(await sample.getByRole('alert').count(),0)
   await choose(target,'损坏原稿.docx',Buffer.from('not a docx'))
-  await page.getByRole('button',{name:'打开文稿',exact:true}).click()
+  await page.getByRole('button',{name:'打开文档',exact:true}).click()
   await target.getByRole('alert').filter({hasText:'不是有效的 DOCX'}).waitFor()
   assert.equal(await sample.getByRole('alert').count(),0)
   assert.equal((await get('documents')).documents.length,0)
   await choose(target,'待改文稿.docx',targetFile)
   await choose(sample,'损坏样板.docx',Buffer.from('not a docx'))
-  await page.getByRole('button',{name:'按样板校排',exact:true}).click()
+  await page.getByRole('button',{name:'发送',exact:true}).click()
   await sample.getByRole('alert').filter({hasText:'不是有效的 DOCX'}).waitFor()
   assert.equal(await target.getByRole('alert').count(),0)
   assert.equal((await get('documents')).documents.length,0)
@@ -110,7 +95,7 @@ try {
     return transfer
   },{name:sampleName,type,bytes:[...sampleFile]})
   await sample.dispatchEvent('dragenter',{dataTransfer:drag})
-  await sample.getByText('松开以添加排版模板',{exact:true}).waitFor()
+  assert.equal(await sample.evaluate(el=>el.classList.contains('is-dragging')),true)
   assert.equal(await target.evaluate(el=>el.classList.contains('is-dragging')),false)
   await sample.dispatchEvent('drop',{dataTransfer:drag})
   await sample.getByText(sampleName,{exact:true}).waitFor()
@@ -118,9 +103,6 @@ try {
   const firstPage = group => group.locator('.doc-thumbnail[data-preview-state="ready"] .docx-page[data-page-index="0"]')
   await firstPage(target).getByText(targetText,{exact:true}).first().waitFor()
   await firstPage(sample).getByText(secret,{exact:true}).first().waitFor()
-  const selectedPage = await target.locator('.slot-paper').boundingBox()
-  const nameBox = await target.locator('.home-file-name').boundingBox()
-  assert.ok(Math.abs(selectedPage.height-emptyPage.height)<1 && nameBox.y>=selectedPage.y+selectedPage.height)
   assert.equal((await get('documents')).documents.length,0)
   assert.equal(await sample.getByRole('alert').count(),0)
   const multiDrop=await page.evaluateHandle(()=>{
@@ -143,14 +125,14 @@ try {
     if (route.request().method()!=='POST') return route.fallback()
     await route.fulfill({status:503,json:{error:'合成测试：任务启动暂时失败'}})
   })
-  await page.getByRole('button',{name:'开始校排',exact:true}).click()
+  await page.getByRole('button',{name:'发送',exact:true}).click()
   await page.getByText(/任务启动暂时失败/u).waitFor()
   const [doc]= (await get('documents')).documents
   assert.equal(doc.name,'待改文稿.docx')
   assert.equal(doc.revision,1)
   assert.equal(requests.length,0)
   await page.unroute('**/api/documents/*/chat')
-  await page.getByRole('button',{name:'按样板校排',exact:true}).click()
+  await page.getByRole('button',{name:'发送',exact:true}).click()
   await page.getByText('模板已应用，已保存',{exact:true}).waitFor()
   const task=await get(`documents/${doc.id}/task`)
   assert.equal(task.result.state,'complete')
@@ -169,7 +151,9 @@ try {
   assert.equal(saved.text,targetText)
   assert.equal(saved.font.size,12)
   assert.equal(saved.alignment,'Centered')
-  assert.ok(requests.length>=2)
+  assert.equal(requests.length,0)
+  assert.equal(task.result.metrics.modelRequests,0)
+  assert.equal(task.result.committedRevisions.length,1)
   const reopened=await get(`documents/${doc.id}/chat`)
   assert.equal(reopened.templateResult?.templateApplication?.sample,true)
   assert.equal(reopened.templateResult.currentRevision,savedDoc.revision)
@@ -179,11 +163,11 @@ try {
   const mobile=await browser.newPage({viewport:{width:390,height:844}})
   await mobile.goto(origin)
   const boxes=await mobile.locator('.home-file-slot').evaluateAll(elements=>elements.map(el=>({x:el.getBoundingClientRect().x,y:el.getBoundingClientRect().y,width:el.getBoundingClientRect().width})))
-  assert.ok(boxes.length===2 && Math.abs(boxes[1].y-boxes[0].y)<1 && boxes[1].x>boxes[0].x)
-  await checkCardActions(mobile,true)
+  assert.ok(boxes.length===2 && boxes[1].y>boxes[0].y && Math.abs(boxes[1].x-boxes[0].x)<1)
+  await checkSlotActions(mobile)
   const mobileLibraryButton=mobile.getByRole('button',{name:'从模板库选择',exact:true})
   await mobileLibraryButton.click()
-  const mobileLibrary=mobile.getByRole('dialog',{name:'选择要引用的排版模板'})
+  const mobileLibrary=mobile.getByRole('dialog',{name:'选择排版模板'})
   await mobileLibrary.waitFor()
   assert.ok(await mobileLibrary.evaluate(el=>{
     const box=el.getBoundingClientRect()
@@ -205,7 +189,7 @@ try {
   assert.equal(await filename.getAttribute('aria-expanded'),'false')
   assert.ok(await mobile.locator('.home-file-grid').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
   const beforeOpen=requests.length
-  const openMobile=mobile.getByRole('button',{name:'打开文稿',exact:true})
+  const openMobile=mobile.getByRole('button',{name:'打开文档',exact:true})
   await openMobile.scrollIntoViewIfNeeded()
   assert.ok(await openMobile.evaluate(el=>el.getBoundingClientRect().bottom<=window.innerHeight))
   const mobileCreated=mobile.waitForResponse(response=>response.request().method()==='POST' && new URL(response.url()).pathname==='/api/documents')
@@ -239,7 +223,7 @@ try {
   assert.equal(await sample.locator('.home-file-name').filter({hasText:/^库内合成模板$/u}).count(),0)
   await selectLibrary()
   const libraryChat=page.waitForRequest(req=>req.method()==='POST' && /\/api\/documents\/[^/]+\/chat$/u.test(req.url()))
-  await page.getByRole('button',{name:'开始校排',exact:true}).click()
+  await page.getByRole('button',{name:'发送',exact:true}).click()
   const start=(await libraryChat).postDataJSON()
   assert.deepEqual(start.template,{id:library.id,version:library.version})
   assert.equal(start.sampleTemplate,undefined)
@@ -276,7 +260,7 @@ try {
   const blankText='临时空白文稿保存测试'
   await page.keyboard.insertText(blankText)
   await blankPage.getByText(blankText,{exact:true}).waitFor()
-  await page.getByText('请先保存空白文稿，再发送校排要求',{exact:true}).waitFor()
+  await page.getByText('请先保存文档。',{exact:true}).waitFor()
   await back.click()
   await page.getByRole('button',{name:'取消',exact:true}).click()
   const [blankDownload]=await Promise.all([
@@ -296,8 +280,55 @@ try {
   assert.equal(savedBlankResponse.status,200)
   assert.equal(readOoxmlDocument(Buffer.from(await savedBlankResponse.arrayBuffer())).paragraphs[0].text,blankText)
   await blankPage.getByText(blankText,{exact:true}).waitFor()
+  const {linked,heading}=linkedDirectoryFixture('<w:pageBreakBefore/><w:outlineLvl w:val="0"/>')
+  const directory=await refreshLinkedTocPages(documentFixture(linked+heading))
+  const directoryName='目录实时页码.docx'
+  const uploaded=await fetch(`${origin}/api/documents?name=${encodeURIComponent(directoryName)}`,{
+    method:'POST',headers:{'content-type':type},body:Buffer.from(directory.bytes),
+  })
+  assert.equal(uploaded.status,201)
+  await page.goto(origin)
+  await page.locator(`.sidebar-doc-btn[title="${directoryName}"]`).click()
+  const tocPage=page.locator('.docx-editor__scroll-container .docx-page[data-page-index="0"]')
+  await tocPage.getByText(/第一章 绪论\s*2$/u).first().waitFor()
+  assert.equal(await tocPage.getByText(/987/u).count(),0)
+  const targetPage=page.locator('.docx-editor__scroll-container .docx-page[data-page-index="1"]')
+  await targetPage.getByText('第一章 绪论',{exact:true}).first().waitFor()
+
+  // 多行公式的高度必须计入正文布局，等号位置以真实绘制坐标为准。
+  const mathRun=text=>`<m:r><m:t>${text}</m:t></m:r>`
+  const fraction=`<m:f><m:num>${mathRun('p')}</m:num><m:den>${mathRun('q')}</m:den></m:f>`
+  const equationRows=['a','bb','ccc'].map((label,index)=>`<m:e>
+    ${mathRun(label+'&amp;=')}${fraction}${mathRun('&amp;d&amp;='+index)}
+  </m:e>`.replace(/>\s+</gu,'><')).join('')
+  const nextParagraph='Text just after the equation.'
+  const equationDoc=documentFixture(`<w:p><m:oMathPara xmlns:m="${M}"><m:oMath><m:eqArr>${equationRows}</m:eqArr></m:oMath></m:oMathPara></w:p>`
+    +richParagraph(nextParagraph))
+  const equationName='多行公式预览.docx'
+  const formulaUpload=await fetch(`${origin}/api/documents?name=${encodeURIComponent(equationName)}`,{
+    method:'POST',headers:{'content-type':type},body:Buffer.from(equationDoc),
+  })
+  assert.equal(formulaUpload.status,201)
+  await page.goto(origin)
+  await page.locator(`.sidebar-doc-btn[title="${equationName}"]`).click()
+  const formula=tocPage.getByRole('math')
+  await formula.waitFor()
+  const following=tocPage.getByText(nextParagraph,{exact:true})
+  await following.waitFor()
+  const painted=await formula.evaluate(element=>{
+    const bounds=element.getBoundingClientRect(), line=element.closest('.docx-line').getBoundingClientRect()
+    const equals=[...element.querySelectorAll('.docx-equation-node')].filter(node=>node.textContent.startsWith('='))
+    return { text:element.textContent, bottom:bounds.bottom, fitsLine:bounds.top>=line.top-1 && bounds.bottom<=line.bottom+1,
+      equals:equals.map(node=>Math.round(node.getBoundingClientRect().left)) }
+  })
+  assert.equal(painted.text.includes('&'),false)
+  assert.ok(painted.fitsLine)
+  assert.deepEqual(painted.equals,[painted.equals[0],painted.equals[1],painted.equals[0],painted.equals[1],painted.equals[0],painted.equals[1]])
+  assert.ok(painted.equals[1]>painted.equals[0])
+  const followingTop=await following.evaluate(element=>element.closest('.docx-line').getBoundingClientRect().top)
+  assert.ok(painted.bottom<=followingTop+1)
   assert.deepEqual(errors,[])
-  console.log(JSON.stringify({desktopSideBySide:true,a4Proportion:true,filenameBelowPage:true,mobileSideBySide:true,narrowStack:true,longNameFits:true,filenameExpansion:true,promptGrows:true,isolatedFileErrors:true,singleFileNoModel:true,keyboardPicker:true,dropRoles:true,invalidSampleNoDraft:true,sameDraftRetry:true,noLibrarySave:true,sampleTextNotSent:true,bodySize:saved.font.size,alignment:saved.alignment,exportExact:true,templateSourcesExclusive:true,libraryTemplateApplied:{size:libraryParagraph.font.size,alignment:libraryParagraph.alignment}}))
+  console.log(JSON.stringify({desktopSideBySide:true,mobileStack:true,narrowStack:true,longNameFits:true,filenameExpansion:true,promptGrows:true,isolatedFileErrors:true,singleFileNoModel:true,keyboardPicker:true,dropRoles:true,invalidSampleNoDraft:true,sameDraftRetry:true,noLibrarySave:true,sampleTextNotSent:true,bodySize:saved.font.size,alignment:saved.alignment,exportExact:true,linkedPageFieldMatchesLayout:true,nativeEquationArrayFits:true,templateSourcesExclusive:true,libraryTemplateApplied:{size:libraryParagraph.font.size,alignment:libraryParagraph.alignment}}))
 } finally {
   await browser?.close()
   for(const server of [app,model])if(server?.listening){server.closeAllConnections();await new Promise(done=>server.close(done))}

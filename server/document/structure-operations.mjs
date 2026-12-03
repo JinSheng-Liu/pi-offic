@@ -9,7 +9,8 @@ export async function executeNativeToc(store, id, args, signal) {
     signal?.throwIfAborted()
     store.assertWritable(meta)
     const source = await store.bytes(id, args.revision)
-    const { bytes:output, validation } = await computeTocRefresh(source, args, signal)
+    const reference = args.sampleSourceHash && !hasNativeToc(source) ? await store.sampleSource(args.sampleSourceHash) : undefined
+    const { bytes:output, validation } = await computeTocRefresh(source, args, signal, [], reference)
     const receipt = {nativeToc:validation.directory.nativeField,directory:validation.directory,pageNumbersUpdated:false,validation,visualVerified:false}
     if (sameDocumentParts(source,output)) return {...receipt,revision:args.revision,writeOutcome:'unchanged'}
     inspectStructure(output)
@@ -19,8 +20,8 @@ export async function executeNativeToc(store, id, args, signal) {
   })
 }
 
-export async function computeTocRefresh(source, args, signal, trackedParagraphs = []) {
-  if (args.mode === 'refresh' && !hasNativeToc(source)) return refreshLinkedTocPages(source, args.levels, signal, trackedParagraphs)
+export async function computeTocRefresh(source, args, signal, trackedParagraphs = [], reference) {
+  if (args.mode === 'refresh' && !hasNativeToc(source)) return refreshLinkedTocPages(source, args.levels, signal, trackedParagraphs, reference)
   const prepared = await prepareNativeToc(source, args)
   const bytes = writeNativeToc(prepared, signal)
   signal?.throwIfAborted()

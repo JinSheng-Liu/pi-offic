@@ -2,14 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {prepareNativeToc,writeNativeToc,validateNativeToc} from '../server/document/directory/native-toc.mjs'
-import {validateTocCacheSource,writeVerifiedTocCache} from '../server/document/directory/toc-cache.mjs'
-import {prepareDirectoryExport,writeDirectoryExport} from '../server/document/directory/directory-export.mjs'
+import {existingTocIdentity,writeNativeTocPageCache} from '../server/document/directory/toc-cache.mjs'
 import {bindCaptionListPages} from '../server/document/objects/caption-list-pages.mjs'
 import {applyThreeLineTableOOXML,validateThreeLineTable} from '../server/document/tables/native-table-borders.mjs'
 import {documentFixture,richParagraph,table} from './helpers/docx-fixture.mjs'
 import {format,inspect} from '../server/engine.mjs'
-import {canonical,digest,unpack,W,xml} from '../server/document/package.mjs'
+import {canonical,unpack,W,xml} from '../server/document/package.mjs'
 import {zipSync} from 'fflate'
+import {linkedDirectoryFixture} from './helpers/linked-directory-fixture.mjs'
 
 test('server creates a native directory without fabricating page numbers', async()=>{
  const source = documentFixture(richParagraph('第一章', '<w:outlineLvl w:val="0"/>') + richParagraph('保留正文'))
@@ -25,28 +25,7 @@ test('server creates a native directory without fabricating page numbers', async
  assert.equal(validateNativeToc(refreshed.bytes, writeNativeToc(refreshed), refreshed.headings, 2).status, 'passed')
 })
 
-test('verified directory values fill empty caches without rewriting the rest of the package', async () => {
-  const source = documentFixture(richParagraph('第一章','<w:outlineLvl w:val="0"/>') + richParagraph('保留正文'))
-  const draft = writeNativeToc(await prepareNativeToc(source,{mode:'insert',paragraphIndex:0}))
-  const parts = unpack(draft)
-  const main = 'word/document.xml'
-  const anchor = xml(parts[main]).getElementsByTagNameNS(W,'hyperlink')[0].getAttributeNS(W,'anchor')
-  const evidence = {sourceHash:digest(draft),labels:{[anchor]:'iv'}}
-  const result = writeVerifiedTocCache(draft,evidence)
-  assert.equal(result.checked,1)
-  assert.equal(result.changed,1)
-  const output = unpack(result.bytes)
-  for (const name of Object.keys(parts)) if (name!==main) assert.deepEqual(output[name],parts[name])
-  const updated = xml(output[main])
-  const link = updated.getElementsByTagNameNS(W,'hyperlink')[0]
-  assert.equal([...link.getElementsByTagNameNS(W,'t')].map(node=>node.textContent).join(''),'第一章iv')
-  assert.equal(writeVerifiedTocCache(result.bytes,{...evidence,sourceHash:digest(result.bytes)}).changed,0)
-  assert.throws(()=>writeVerifiedTocCache(result.bytes,evidence),/摘要不一致/u)
-  assert.throws(()=>writeVerifiedTocCache(draft,{...evidence,labels:{}}),/证据须覆盖/u)
-  assert.throws(()=>writeVerifiedTocCache(draft,{...evidence,labels:{[anchor]:'未知'}}),/有效的页码/u)
-})
-
-test('original TOC rows with PAGEREF and no explicit hyperlink can be recalculated', async () => {
+test('original TOC rows with PAGEREF and no explicit hyperlink still resolve their target', async () => {
   const source = documentFixture(richParagraph('第一章','<w:outlineLvl w:val="0"/>') + richParagraph('正文'))
   const draft = writeNativeToc(await prepareNativeToc(source, {mode:'insert',paragraphIndex:0}))
   const parts = unpack(draft)
@@ -55,14 +34,12 @@ test('original TOC rows with PAGEREF and no explicit hyperlink can be recalculat
   const withoutLink = markup.replace(/<w:hyperlink\b[^>]*>|<\/w:hyperlink>/gu, '')
   assert.notEqual(withoutLink, markup)
   const bytes = zipSync({...parts, [main]:new TextEncoder().encode(withoutLink)})
-  const plan = validateTocCacheSource(bytes)
+  const plan = existingTocIdentity(bytes)
   assert.equal(plan.kind, 'native')
-  assert.equal(plan.anchors.length, 1)
-  const result = writeVerifiedTocCache(bytes, {sourceHash:digest(bytes),labels:{[plan.anchors[0]]:'3'}})
-  assert.equal(result.changed, 1)
+  assert.equal(plan.count, 1)
   const withoutTarget = zipSync({...parts,[main]:new TextEncoder().encode(
     withoutLink.replace(/<w:bookmarkStart\b[^>]*\/>/gu, ''))})
-  assert.throws(() => validateTocCacheSource(withoutTarget), /目标书签/u)
+  assert.throws(() => existingTocIdentity(withoutTarget), /目标书签/u)
 })
 
 test('refreshing an unchanged native TOC returns the current revision without a commit', async()=>{
@@ -80,71 +57,6 @@ test('refreshing an unchanged native TOC returns the current revision without a 
  assert.equal(revision,current)
 })
 
-test('directory and figure list caches use the same hash-bound pagination evidence', async () => {
-  const heading = text => richParagraph(text, '<w:outlineLvl w:val="0"/>')
-  const list = '<w:sdt><w:sdtContent><w:p><w:r><w:t>图 1-1：结构</w:t></w:r>' +
-    '<w:r><w:tab/></w:r><w:r><w:t>19</w:t></w:r></w:p></w:sdtContent></w:sdt>'
-  const source = documentFixture(richParagraph('目录') + heading('插图') + list +
-    heading('第一章 绪论') + richParagraph('图 1-1：结构'))
-  const bound = await bindCaptionListPages(source)
-  const draft = writeNativeToc(await prepareNativeToc(bound.bytes, {mode:'insert',paragraphIndex:1}))
-  const part = 'word/document.xml'
-  const parts = unpack(draft)
-  const doc = xml(parts[part])
-  const bookmarks = Array.from(doc.getElementsByTagNameNS(W,'bookmarkStart'), node => node.getAttributeNS(W,'name'))
-  const directoryAnchors = Array.from(doc.getElementsByTagNameNS(W,'hyperlink'), node => node.getAttributeNS(W,'anchor'))
-  const captionAnchors = bookmarks.filter(name => name.startsWith('PiCaptionPage'))
-  assert.equal(captionAnchors.length, 1)
-  const labels = Object.fromEntries([...directoryAnchors, ...captionAnchors].map((name,index) => [name, String(index+2)]))
-  const evidence = {sourceHash:digest(draft), labels}
-  const result = writeVerifiedTocCache(draft, evidence, captionAnchors)
-  assert.equal(result.checked, directoryAnchors.length + 1)
-  assert.equal(result.captionListChecked, 1)
-  assert.doesNotMatch(Buffer.from(unpack(result.bytes)[part]).toString(), />19<\/w:t>/u)
-  assert.throws(() => writeVerifiedTocCache(draft,{...evidence,labels:{...labels,[captionAnchors[0]]:undefined}},captionAnchors),/证据须覆盖/u)
-  assert.equal(writeVerifiedTocCache(result.bytes,{...evidence,sourceHash:digest(result.bytes)},captionAnchors).changed,0)
-})
-
-test('verified figure list pages can be saved when the main directory is unresolved', async () => {
-  const heading = text => richParagraph(text, '<w:outlineLvl w:val="0"/>')
-  const list = '<w:sdt><w:sdtContent><w:p><w:r><w:t>图 1-1：结构</w:t></w:r>' +
-    '<w:r><w:tab/></w:r><w:r><w:t>19</w:t></w:r></w:p></w:sdtContent></w:sdt>'
-  const source = documentFixture(richParagraph('目录') + richParagraph('第一章  1') + heading('插图') + list +
-    heading('第一章 绪论') + richParagraph('图 1-1：结构'))
-  const {bytes, anchors} = await bindCaptionListPages(source)
-  assert.equal(anchors.length, 1)
-  assert.throws(() => validateTocCacheSource(bytes,{optional:true}), /目录/u)
-
-  const evidence = {sourceHash:digest(bytes),labels:{[anchors[0]]:'3'}}
-  const result = writeVerifiedTocCache(bytes,evidence,anchors,{skipDirectory:true})
-  assert.equal(result.checked,1)
-  assert.equal(result.captionListChecked,1)
-  assert.equal(result.changed,1)
-  const main = 'word/document.xml'
-  const parts = unpack(bytes)
-  const updated = unpack(result.bytes)
-  for (const name of Object.keys(parts)) if (name !== main) assert.deepEqual(updated[name],parts[name])
-  const restored = xml(updated[main])
-  const page = [...restored.getElementsByTagNameNS(W,'t')].find(node => node.textContent === '3')
-  assert.ok(page)
-  page.textContent = '19'
-  assert.equal(canonical(restored.documentElement),canonical(xml(parts[main]).documentElement))
-  assert.throws(() => validateTocCacheSource(result.bytes,{optional:true}), /目录/u)
-  assert.throws(() => writeVerifiedTocCache(bytes,{...evidence,labels:{...evidence.labels,other:'4'}},anchors,
-    {skipDirectory:true}), /证据须覆盖/u)
-})
-
-test('verified export allows an absent directory and keeps a static directory pending', () => {
-  const source = documentFixture(richParagraph('合同正文'))
-  const options = {optional:true}
-  assert.deepEqual(validateTocCacheSource(source,options), {kind:'none',anchors:[]})
-  const result = writeVerifiedTocCache(source,{sourceHash:digest(source),labels:{}},[],options)
-  assert.equal(result.bytes,source)
-  assert.equal(result.checked,0)
-  const withStaticDirectory = documentFixture(richParagraph('目录') + richParagraph('第一章  1'))
-  assert.throws(() => validateTocCacheSource(withStaticDirectory,options), /目录/u)
-})
-
 test('ordinary report headings do not request caption list processing during finalization', async () => {
   const heading = text => richParagraph(text, '<w:outlineLvl w:val="0"/>')
   const source = documentFixture(heading('目录') + heading('表格') + richParagraph('数据统计说明'))
@@ -153,54 +65,6 @@ test('ordinary report headings do not request caption list processing during fin
   assert.equal(prepared.bytes, source)
 })
 
-test('export can prepare missing title and caption page fields against the same saved revision', async () => {
-  const heading = text => richParagraph(text, '<w:outlineLvl w:val="0"/>')
-  const empty = '<w:sdt><w:sdtContent><w:p><w:r><w:instrText> TOC \\o "1-1" </w:instrText></w:r></w:p></w:sdtContent></w:sdt>'
-  const figures = '<w:sdt><w:sdtContent><w:p><w:r><w:t>图 1-1：结构</w:t></w:r>' +
-    '<w:r><w:tab/></w:r><w:r><w:t>19</w:t></w:r></w:p></w:sdtContent></w:sdt>'
-  const source = documentFixture(richParagraph('目录') + empty + heading('插图') + figures +
-    heading('第一章 绪论') + richParagraph('图 1-1：结构'))
-  const plan = await prepareDirectoryExport(source, true)
-  assert.equal(plan.kind, 'native')
-  assert.equal(plan.prepared, true)
-  assert.equal(plan.captionAnchors.length, 1)
-  const labels = Object.fromEntries([...plan.anchors, ...plan.captionAnchors].map(name=>[name,'4']))
-  const result = await writeDirectoryExport(source, { sourceHash:plan.sourceHash, labels })
-  assert.equal(result.checked, plan.anchors.length + 1)
-  assert.equal(result.captionListChecked, 1)
-  assert.ok(!Buffer.from(unpack(source)['word/document.xml']).toString().includes('PAGEREF'))
-  await assert.rejects(writeDirectoryExport(result.bytes, {sourceHash:plan.sourceHash, labels}), /摘要不一致/u)
-  const captionField = documentFixture(empty.replace('\\o "1-1"', '\\c "Figure"') + heading('第一章 绪论'))
-  const preserved = await prepareDirectoryExport(captionField, true)
-  assert.equal(preserved.kind, 'none')
-  assert.match(preserved.captionReason, /原生图表清单/u)
-  assert.equal(preserved.bytes, captionField)
-})
-
-test('a native figure list and table list can coexist with the main directory', async () => {
-  const heading = richParagraph('Chapter One','<w:outlineLvl w:val="0"/>')
-  const source = documentFixture(heading + richParagraph('Main text'))
-  const native = writeNativeToc(await prepareNativeToc(source, {mode:'insert', paragraphIndex:0}))
-  const parts = unpack(native), main = 'word/document.xml'
-  const fields = ['Figure','Table'].map((type, index) => {
-    const bookmark = '_TocCaption' + index
-    return '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> TOC \\c "' + type + '" </w:instrText></w:r>' +
-      '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>' + type + ' 1</w:t></w:r><w:r><w:tab/></w:r>' +
-      '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGEREF ' + bookmark + ' \\h </w:instrText></w:r>' +
-      '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>5</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>' +
-      '<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:p><w:bookmarkStart w:id="' + (100+index) + '" w:name="' + bookmark +
-      '"/><w:r><w:t>' + type + ' 1</w:t></w:r><w:bookmarkEnd w:id="' + (100+index) + '"/></w:p>'
-  })
-  const markup = Buffer.from(parts[main]).toString().replace('</w:body>', fields.join('') + '</w:body>')
-  const bytes = zipSync({ ...parts, [main]:Buffer.from(markup) })
-  const plan = await prepareDirectoryExport(bytes, true)
-  assert.equal(plan.anchors.length, 1)
-  assert.deepEqual(plan.captionAnchors, ['_TocCaption0','_TocCaption1'])
-  const labels = Object.fromEntries([...plan.anchors,...plan.captionAnchors].map(name => [name,'9']))
-  const result = await writeDirectoryExport(bytes, {sourceHash:plan.sourceHash,labels}, plan)
-  assert.equal(result.checked, 3)
-  assert.equal(result.captionListChecked, 2)
-})
 test('manual TOC replacement removes only matching contiguous entries',async()=>{
  const bytes=documentFixture(richParagraph('目录')+richParagraph('1. 章节甲')+richParagraph('2. 章节乙')+richParagraph('一、章节甲','<w:pStyle w:val="Heading1"/><w:outlineLvl w:val="0"/>')+richParagraph('保留正文')+richParagraph('二、章节乙','<w:pStyle w:val="Heading1"/><w:outlineLvl w:val="0"/>'))
  const prepared=await prepareNativeToc(bytes,{mode:'replace',indices:[1,2]})
@@ -215,11 +79,7 @@ test('refreshing a linked WPS directory upgrades page fields without rebuilding 
  const {computeFullFormat,preflightFullStructure}=await import('../server/document/tasks/full-format-batch.mjs')
  const {freezeFullFormat}=await import('../server/document/tasks/full-format.mjs')
  const {applyTemplateStructure}=await import('../server/document/templates/layout-template-structure.mjs')
- const heading=richParagraph('第一章 绪论','<w:outlineLvl w:val="0"/>').replace('<w:r>','<w:bookmarkStart w:id="12" w:name="_Toc12_WPSOffice_Level1"/><w:r>').replace('</w:p>','<w:bookmarkEnd w:id="12"/></w:p>')
- const linked='<w:sdt><w:sdtPr/><w:sdtContent>'+richParagraph('目录')+
-   '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>HYPERLINK \\l _Toc12_WPSOffice_Level1</w:instrText></w:r>'+
-   '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:sdt><w:sdtContent><w:r><w:t>第一章 绪论</w:t></w:r></w:sdtContent></w:sdt>'+
-   '<w:r><w:tab/></w:r><w:bookmarkStart w:id="13" w:name="_Toc12_WPSOffice_Level1Page"/><w:r><w:t>987</w:t></w:r><w:bookmarkEnd w:id="13"/><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:sdtContent></w:sdt>'
+ const {heading,linked} = linkedDirectoryFixture()
  const invalid=[linked.replace('第一章 绪论','第二章 方法'),linked.replace(/987/u,'正文')]
  for(const [input,target,levels] of [[linked,heading,1],...invalid.map(text=>[text,heading,1]),
    [linked,heading.replace('<w:bookmarkEnd w:id="12"/>',''),1],[linked,heading,3]]){
@@ -228,18 +88,6 @@ test('refreshing a linked WPS directory upgrades page fields without rebuilding 
    const run=()=>executeNativeToc(store,'fixture',{revision,mode:'refresh',levels})
    if(input!==linked||target!==heading||levels!==1){await assert.rejects(run(),/目录/u);assert.equal(revision,1);continue}
    const source=bytes
-   const anchor = '_Toc12_WPSOffice_Level1'
-   const cache = writeVerifiedTocCache(source, {sourceHash:digest(source),labels:{[anchor]:'7'}})
-   assert.equal(cache.checked,1)
-   assert.equal(cache.changed,1)
-   const cacheParts = unpack(cache.bytes)
-   const cacheMain = new TextDecoder().decode(cacheParts['word/document.xml'])
-   assert.match(cacheMain,/HYPERLINK \\l _Toc12_WPSOffice_Level1/u)
-   assert.match(cacheMain,/>7<\/w:t>/u)
-   for (const [name, part] of Object.entries(unpack(source))) {
-     if (name !== 'word/document.xml') assert.deepEqual(cacheParts[name], part)
-   }
-   assert.equal(writeVerifiedTocCache(cache.bytes, {sourceHash:digest(cache.bytes),labels:{[anchor]:'7'}}).changed,0)
    const refresh=await structuralTargets(source,'请刷新现有目录。')
    const generate=await structuralTargets(source,'请生成原生目录。')
    assert.equal((await auditStructures(source,refresh))[0].passed,false)
@@ -249,7 +97,8 @@ test('refreshing a linked WPS directory upgrades page fields without rebuilding 
    assert.equal(receipt.pageNumbersUpdated,false)
    const main=Buffer.from(unpack(bytes)['word/document.xml']).toString()
    assert.match(main,/PAGEREF _Toc12_WPSOffice_Level1/u)
-   assert.match(main,/>987</u)
+   assert.doesNotMatch(main,/>987</u)
+   assert.match(main,/<w:hyperlink w:anchor="_Toc12_WPSOffice_Level1"/u)
    assert.equal((await auditStructures(bytes,refresh))[0].passed,true)
    assert.equal((await auditStructures(bytes,generate))[0].passed,false)
    const structure={tocLevels:1}
@@ -267,6 +116,57 @@ test('refreshing a linked WPS directory upgrades page fields without rebuilding 
    assert.equal(await applyTemplateStructure({store,id:'fixture',revision,application,persist:async()=>{}}),2)
    assert.equal(application.results[0].state,'addressed')
    assert.deepEqual(unpack(bytes),unpack(expected))
+ }
+})
+
+test('sample layout binds existing linked page fields once and honors a request to keep the directory', async t => {
+ const { mkdtemp, rm } = await import('node:fs/promises')
+ const { join } = await import('node:path')
+ const { tmpdir } = await import('node:os')
+ const { DocumentStore } = await import('../server/store.mjs')
+ const { directoryRuleGap,sampleTemplateApplication } = await import('../server/document/templates/sample-template.mjs')
+ const { applyLayoutTemplate } = await import('../server/document/templates/layout-template.mjs')
+ const folder = await mkdtemp(join(tmpdir(),'sample-toc-binding-'))
+ t.after(() => rm(folder,{recursive:true,force:true}))
+ const store = new DocumentStore(folder)
+ const {heading,linked} = linkedDirectoryFixture()
+ const source = documentFixture(linked + heading + richParagraph('保留正文'))
+ const sampleParts = unpack(documentFixture(linked.replace('<w:p><w:r><w:fldChar',
+   '<w:p><w:pPr><w:pStyle w:val="TocSample"/><w:spacing w:line="500" w:lineRule="exact"/></w:pPr><w:r><w:fldChar')
+   + heading.replace('第一章 绪论','不对应的样板标题')))
+ sampleParts['word/styles.xml'] = new TextEncoder().encode('<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+   + '<w:style w:type="paragraph" w:styleId="TocSample"><w:pPr><w:ind w:leftChars="200"/></w:pPr>'
+   + '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="SimHei"/><w:sz w:val="24"/></w:rPr></w:style></w:styles>')
+ const reference = zipSync(sampleParts)
+ const sample = {name:'样板',omitted:0,unresolvedRequirements:[directoryRuleGap],unusableLinkedDirectory:true,
+  frontMatterSource:await store.saveSampleSource(reference),
+  rules:{heading1:{font:{size:18}},body:{font:{size:12}}}}
+ const main = bytes => Buffer.from(unpack(bytes)['word/document.xml']).toString('utf8')
+ for (const keep of [false,true]) {
+  const {id} = await store.create('目录样本.docx',source)
+  const application = sampleTemplateApplication(sample, keep ? '按样板排版，目录保持原样' : '按样板排版')
+  const apply = revision => applyLayoutTemplate({store,id,revision,application,args:{},persist:async()=>{}})
+  const result = await apply(1)
+  assert.equal(result.revision,2)
+  assert.equal(result.results.find(item=>item.id==='existingToc').state,'addressed')
+  const bytes = await store.bytes(id)
+  assert.equal(/PAGEREF _Toc12_WPSOffice_Level1/u.test(main(bytes)),!keep)
+  assert.equal(/>987</u.test(main(bytes)),keep)
+  assert.equal(/w:line="500" w:lineRule="exact"/u.test(main(bytes)),!keep)
+  assert.equal(/w:leftChars="200"/u.test(main(bytes)),!keep)
+  assert.equal(/w:left="480"/u.test(main(bytes)),!keep)
+  assert.equal((main(bytes).match(/w:sz w:val="24"/gu) ?? []).length,keep ? 0 : 6)
+  assert.equal((main(bytes).match(/w:eastAsia="SimHei"/gu) ?? []).length,keep ? 0 : 6)
+  if (keep) assert.deepEqual(existingTocIdentity(bytes),existingTocIdentity(source))
+  const repeated = await apply(2)
+  assert.equal(repeated.revision,2)
+  assert.equal(repeated.results.find(item=>item.id==='existingToc').state,'addressed')
+  if (keep) {
+   const upgrade = sampleTemplateApplication(sample, '按样板排版')
+   const updated = await applyLayoutTemplate({store,id,revision:2,application:upgrade,args:{},persist:async()=>{}})
+   assert.equal(updated.revision,3)
+   assert.equal(existingTocIdentity(await store.bytes(id)).bound,true)
+  }
  }
 })
 
@@ -469,8 +369,27 @@ test('explicitly reducing a linked directory keeps chapter headings and refuses 
  const source=documentFixture(blocks), request={mode:'refresh',levels:1}
  const out=await computeTocRefresh(source,request)
  assert.equal(out.validation.directory.pageFields,1)
- assert.deepEqual((await inspect(out.bytes)).paragraphs.map(p=>p.text),['目录','第一章 绪论\t5','第一章 绪论','1.1 相关工作'])
+ assert.deepEqual((await inspect(out.bytes)).paragraphs.map(p=>p.text),['目录','第一章 绪论\t','第一章 绪论','1.1 相关工作'])
  assert.equal((await computeTocRefresh(out.bytes,request)).bytes,out.bytes)
  const referenced=documentFixture(blocks+'<w:p><w:hyperlink w:anchor="_Toc20_WPSOffice_Level2Page"><w:r><w:t>保留链接</w:t></w:r></w:hyperlink></w:p>')
  await assert.rejects(computeTocRefresh(referenced,request),/引用/u)
+})
+
+test('writes only verified native directory cache values, with no change on repeat', async () => {
+  const source = documentFixture(richParagraph('第一章', '<w:outlineLvl w:val="0"/>') + richParagraph('保留正文'))
+  const toc = writeNativeToc(await prepareNativeToc(source,{mode:'insert',paragraphIndex:0}))
+  const main = 'word/document.xml', parts = unpack(toc)
+  const doc = xml(parts[main])
+  const name = doc.getElementsByTagNameNS(W,'hyperlink')[0].getAttributeNS(W,'anchor')
+  assert.throws(()=>writeNativeTocPageCache(toc,[['different','2']]),/未修改/u)
+  assert.throws(()=>writeNativeTocPageCache(toc,[[name,'2'],[name,'3']]),/未修改/u)
+  assert.throws(()=>writeNativeTocPageCache(toc,[[name,'<script>']]),/未修改/u)
+  const first = writeNativeTocPageCache(toc,[[name,'4']])
+  assert.equal(first.affected,1)
+  assert.deepEqual((await inspect(first.bytes)).paragraphs.map(p=>p.text),['第一章\t4','第一章','保留正文'])
+  const next = writeNativeTocPageCache(first.bytes,[[name,'12']])
+  assert.equal(next.affected,1)
+  assert.deepEqual((await inspect(next.bytes)).paragraphs.map(p=>p.text),['第一章\t12','第一章','保留正文'])
+  assert.equal(writeNativeTocPageCache(next.bytes,[[name,'12']]).bytes,next.bytes)
+  for (const [name, value] of Object.entries(unpack(next.bytes))) if (name !== main) assert.deepEqual(value,parts[name])
 })

@@ -1,4 +1,4 @@
-import { readFile, writeFile, appendFile, mkdir } from 'node:fs/promises'
+import { writeFile, appendFile, mkdir } from 'node:fs/promises'
 import { Agent } from '@earendil-works/pi-agent-core'
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions'
 import { SessionManager } from '../vendor/pi/packages/coding-agent/src/core/session-manager.ts'
@@ -13,6 +13,15 @@ import { applyTaskPrompt, buildDocumentSystemPrompt, promptTemplateContext } fro
 import { buildResumeContext } from './task-coordinator.mjs'
 
 export function createDocumentSessions({root, sessions, initializing, taskChecklists, modelSettings, configuredModel, makeTools}) {
+  let skillCatalog
+  function getSkills() {
+    if (skillCatalog) return skillCatalog
+    const discovered = loadSkillsFromDir({dir:resolve('docs/skills'), source:'project'})
+    if (discovered.diagnostics.length) throw problem('DOCX 技能文件无法载入', 500)
+    skillCatalog = discovered.skills
+    return skillCatalog
+  }
+
   // 同一文稿并发打开时共享初始化结果，避免建立重复会话。
   async function getAgent(id) {
     if (sessions.has(id)) return sessions.get(id)
@@ -25,27 +34,22 @@ export function createDocumentSessions({root, sessions, initializing, taskCheckl
   async function createAgent(id) {
     const existing = sessions.get(id)
     if (existing) return existing
-    const skillsDir = resolve('docs/skills')
-    const discovered = loadSkillsFromDir({ dir: skillsDir, source: 'project' })
-    if (discovered.diagnostics.length) throw problem('DOCX 技能文件无法载入', 500)
-    const skills = discovered.skills
-    const coreSkills = await Promise.all(skills.filter(s => ['docx-formatting', 'docx-validation'].includes(s.name))
-      .map(async s => ({ name: s.name, content: await readFile(join(s.baseDir, 'SKILL.md'), 'utf8') })))
-    const systemPrompt = buildDocumentSystemPrompt(skills,coreSkills)
+    const systemPrompt = buildDocumentSystemPrompt()
     const agentDir = join(root, id, 'agent')
     await mkdir(agentDir, { recursive: true })
     const model = configuredModel(modelSettings)
     const readInspection = createInspectionReader(inspect)
-    const documentTools = makeTools(id, skills, readInspection)
+    const documentTools = makeTools(id, getSkills, readInspection)
     const sessionManager = SessionManager.continueRecent(agentDir, join(agentDir, 'sessions'))
     const history = sessionManager.buildSessionContext().messages
-    const transport=diagnosticFetch(async event=>{
+    const recordTransport = async event => {
       const metrics=taskChecklists.get(id)?.metrics
       if(metrics&&event.phase==='headers'){metrics.modelRequests++;metrics.modelHeadersMs+=event.elapsedMs}
       if(metrics&&['complete','connect-error','stream-error','consumer-closed'].includes(event.phase))metrics.modelStreamMs+=event.elapsedMs
       const folder=join(agentDir,'diagnostics');await mkdir(folder,{recursive:true});await appendFile(join(folder,'transport.jsonl'),JSON.stringify(event)+'\n','utf8')
-    })
-    const agent = new Agent({ initialState: { model, messages: history },
+    }
+    const transport = diagnosticFetch(recordTransport)
+    const agent = new Agent({ initialState: { model, messages: history, thinkingLevel: 'high' },
       transformContext: budgetDocumentContext,
       finishTurn: turn => {
         const task = taskChecklists.get(id)
@@ -54,7 +58,7 @@ export function createDocumentSessions({root, sessions, initializing, taskCheckl
       streamFn: (m, context, options) => {
         const task = taskChecklists.get(id)
         return streamSimple(m, context, { ...options, apiKey: modelSettings.apiKey, maxTokens: 4096,
-          maxRetries:2, maxRetryDelayMs:10000, fetch:transport, timeoutMs:120000,
+          maxRetries:2, maxRetryDelayMs:10000, fetch: task?.fetchModel ? diagnosticFetch(recordTransport, task.fetchModel) : transport, timeoutMs:120000,
           onPayload: async payload => {
             if (task && payload.tools?.length) {
               const snapshot = buildResumeContext({requests:task.requests,commits:task.commits,checklist:task.checklist,
@@ -72,8 +76,9 @@ export function createDocumentSessions({root, sessions, initializing, taskCheckl
       },
       toolExecution: 'sequential', sessionId: id })
     const runtime=await attachPiSession({agent,sessionManager,agentDir,systemPrompt,tools:documentTools,apiKey:modelSettings.apiKey})
-    runtime.setActiveToolsByName(runtime.getActiveToolNames().filter(name => !['apply_local_format','apply_layout_template','apply_full_format'].includes(name)))
-    const entry = { agent, runtime, sessionManager, readInspection, active: false }
+    runtime.setThinkingLevel('high')
+    runtime.setActiveToolsByName(runtime.getActiveToolNames().filter(name => !['apply_layout_template','apply_full_format'].includes(name)))
+    const entry = { agent, runtime, sessionManager, readInspection, getSkills, active: false }
     sessions.set(id, entry)
     return entry
   }

@@ -184,7 +184,7 @@ test('explicit requirements cannot pass on a different table or a merely approxi
 
 test('HTTP format saves an exact target, rejects stale revisions, and is idempotent',async t=>{
   const root=await mkdtemp(join(tmpdir(),'table-http-'))
-  process.env.PI_DOCX_DATA_DIR=root
+  process.env.DOCX_DATA_DIR=root
   const {createApiMiddleware}=await import('../server/api.mjs?tableAppearance')
   const server=createServer(createApiMiddleware()).listen(0,'127.0.0.1');await once(server,'listening')
   t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));await rm(root,{recursive:true,force:true,maxRetries:4,retryDelay:100})})
@@ -232,7 +232,7 @@ test('Pi can format table appearance in either mode and cannot complete with an 
     for(const server of [app,model])if(server?.listening){server.closeAllConnections();await new Promise(r=>server.close(r))}
     await rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100})
   })
-  Object.assign(process.env,{PI_DOCX_DATA_DIR:root,OPENAI_API_KEY:'test-local',PI_API_BASE_URL:(await listen(model))+'/v1'})
+  Object.assign(process.env,{DOCX_DATA_DIR:root,MODEL_API_KEY:'test-local',MODEL_BASE_URL:(await listen(model))+'/v1'})
   const {createApiMiddleware}=await import('../server/api.mjs?tableAppearancePi')
   app=createServer(createApiMiddleware())
   const base=(await listen(app))+'/api/documents'

@@ -1,6 +1,6 @@
 import { problem } from './document/package.mjs'
 import { checkTemplateId } from './layout-templates.mjs'
-import { sampleTemplateApplication, wantsCaptionListPages, retiredSampleRequest } from './document/templates/sample-template.mjs'
+import { sampleTemplateApplication, wantsCaptionListPages, retiredSampleRequest, wantsTableCaptionPictureRemoval } from './document/templates/sample-template.mjs'
 import { applyTemplateDecisions, retiredTemplateItems } from './document/templates/layout-template.mjs'
 import { taskIntent } from './document/tasks/task-intent.mjs'
 
@@ -63,6 +63,8 @@ export async function resolveChatTemplate(input, resumed, templates) {
       || typeof paragraph.text !== 'string' || !paragraph.text.trim() || paragraph.text.length > 500)) {
       throw problem('模板选区无效，请重新选择段落')
     }
+    const removeTableCaptionPictures = wantsTableCaptionPictureRemoval(input.message)
+    if (paragraph && removeTableCaptionPictures) throw problem('移除表题附带的浮动截图需要对整份文档套版，请清除段落选区。',422)
     const savedTemplate = await templates.requireVersion(templateId, version)
     if (!Object.keys(savedTemplate.rules).length) throw problem('此模板只有历史规则，请添加一项当前排版规则后再应用', 422)
     template = {
@@ -70,6 +72,7 @@ export async function resolveChatTemplate(input, resumed, templates) {
       frontMatterSource:savedTemplate.frontMatterSource,
       skip: [],
       captionListPages: wantsCaptionListPages(input.message),
+      ...(removeTableCaptionPictures && {removeTableCaptionPictures:true}),
       reviewPageLayout: true,
     }
     if (paragraph) template.fixedScope = { kind: 'paragraph', index: paragraph.index, text: paragraph.text }

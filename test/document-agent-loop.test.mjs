@@ -85,7 +85,7 @@ test('Pi stops repeated reads and restores a mixed task after a compaction that 
   })
   t.after(async()=>{await close(app);await close(model);await rm(root,{recursive:true,force:true,maxRetries:6,retryDelay:150})})
   const endpoint=await listen(model)
-  Object.assign(process.env,{PI_DOCX_DATA_DIR:root,OPENAI_API_KEY:'local-test-only',PI_API_BASE_URL:endpoint+'/v1'})
+  Object.assign(process.env,{DOCX_DATA_DIR:root,MODEL_API_KEY:'local-test-only',MODEL_BASE_URL:endpoint+'/v1'})
   let base
   async function serve(instance){
     const {createApiMiddleware}=await import(`../server/api.mjs?agentLoopTest=${instance}`)
@@ -195,7 +195,7 @@ test('Pi section split requires an explicit boundary, detects omission and can b
     }catch(error){failure??=error;res.writeHead(400);res.end()}
   })
   t.after(async()=>{await close(app);await close(model);await rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:150})})
-  Object.assign(process.env,{PI_DOCX_DATA_DIR:root,OPENAI_API_KEY:'local-only',PI_API_BASE_URL:(await listen(model))+'/v1'})
+  Object.assign(process.env,{DOCX_DATA_DIR:root,MODEL_API_KEY:'local-only',MODEL_BASE_URL:(await listen(model))+'/v1'})
   const {createApiMiddleware}=await import('../server/api.mjs?sectionSplitTest')
   app=createServer(createApiMiddleware())
   const base=await listen(app)
@@ -305,7 +305,7 @@ test('Pi checks authorization, picture layout and proportional resize independen
     } catch(error){failure??=error;res.writeHead(400);res.end()}
   })
   t.after(async()=>{await close(app);await close(model);await rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:150})})
-  Object.assign(process.env,{PI_DOCX_DATA_DIR:root,PI_API_BASE_URL:(await listen(model))+'/v1',OPENAI_API_KEY:'local-only'})
+  Object.assign(process.env,{DOCX_DATA_DIR:root,MODEL_BASE_URL:(await listen(model))+'/v1',MODEL_API_KEY:'local-only'})
   const {createApiMiddleware}=await import('../server/api.mjs?pictureLayoutTest')
   app=createServer(createApiMiddleware())
   const base=await listen(app)
@@ -388,7 +388,7 @@ test('Pi audits requested note attributes without touching references or the oth
     }catch(error){failure??=error;res.writeHead(400);res.end()}
   })
   t.after(async()=>{await close(app);await close(model);await rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:150})})
-  Object.assign(process.env,{PI_DOCX_DATA_DIR:root,PI_API_BASE_URL:(await listen(model))+'/v1',OPENAI_API_KEY:'local-only'})
+  Object.assign(process.env,{DOCX_DATA_DIR:root,MODEL_BASE_URL:(await listen(model))+'/v1',MODEL_API_KEY:'local-only'})
   const {createApiMiddleware}=await import('../server/api.mjs?notesTest')
   app=createServer(createApiMiddleware())
   const base=await listen(app)
@@ -438,7 +438,7 @@ test('Pi audits requested note attributes without touching references or the oth
   }
 })
 
-test('explicit paragraph authorization rejects wrong targets before tools commit, including mixed plans', async t=>{
+test('explicit paragraph authorization confines direct writes and rejects unresolved targets', async t=>{
   const root=await mkdtemp(join(tmpdir(),'docx-paragraph-scope-'))
   let app, action, calls=0
   const model=createServer(async(req,res)=>{
@@ -447,7 +447,7 @@ test('explicit paragraph authorization rejects wrong targets before tools commit
     reply(res)
   })
   t.after(async()=>{await close(app);await close(model);await rm(root,{recursive:true,force:true,maxRetries:6,retryDelay:150})})
-  Object.assign(process.env,{PI_DOCX_DATA_DIR:root,OPENAI_API_KEY:'local-test-only',PI_API_BASE_URL:(await listen(model))+'/v1',PI_MODEL:'test'})
+  Object.assign(process.env,{DOCX_DATA_DIR:root,MODEL_API_KEY:'local-test-only',MODEL_BASE_URL:(await listen(model))+'/v1',MODEL_ID:'test'})
   const {createApiMiddleware}=await import('../server/api.mjs?paragraphScopeTest')
   app=createServer(createApiMiddleware());const base=await listen(app)
   const type='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -459,17 +459,17 @@ test('explicit paragraph authorization rejects wrong targets before tools commit
   const identifiedTitle='只把本文第一段合同总标题（以“First”开头）的字号设为18磅。保留标题原有文字、换行、字体和其他格式。其他各段、表格、页眉页脚以及签字盖章栏原样保留。请执行并回读核验。'
   const selection={index:0,paragraph:'First token',text:'First'}
   const cases=[
-    [line,direct(op(1)),false], [line,plan,false], [line,local,true],
+    [line,direct(op(1)),true], [line,plan,true], [line,local,true],
     ['只把第一段改成18磅并居中。',local,true],
     ['只把第一段改成18磅并整理其他段落。',local,false],
-    [identifiedTitle,local,true], [identifiedTitle,direct(op(1)),false],
+    [identifiedTitle,local,true], [identifiedTitle,direct(op(1)),true],
     [identifiedTitle.replace('“First”','“Second”'),local,false],
     [identifiedTitle.replace('其他格式','原有字号'),local,false],
     [identifiedTitle.replace('字号设为18磅','字体设为宋体'),local,false],
     [identifiedTitle.replace('回读核验','回读核验其他各段字号'),local,false],
     ['只把包含“token”的段落设为18磅。',local,false],
     ['仅将“First token”改为18磅。',local,true],
-    ['把选中的文字设为18磅。',direct(op(0)),false,selection],
+    ['把选中的文字设为18磅。',direct(op(0)),true,selection],
     ['把选中的文字设为18磅。',local,true,selection],
     ['把选中的文字设为18磅。',local,false,{...selection,paragraph:'Stale content'}],
   ]
@@ -483,6 +483,7 @@ test('explicit paragraph authorization rejects wrong targets before tools commit
     assert.equal(response.status,200)
     const trace=await response.text()
     assert.equal(trace.includes('event: document'),commits,message)
+    if (commits) assert.equal(calls,0,message)
     const saved=Buffer.from(await (await fetch(url+'/file')).arrayBuffer())
     const paragraphs=nodes(main(saved),'p')
     if(!commits)assert.deepEqual(saved,Buffer.from(source),message)

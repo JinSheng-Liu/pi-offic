@@ -1,67 +1,76 @@
-/* 应用颜色、尺寸与字体变量。 */
+/* 文序全局设计令牌：纯净画廊白（浅色） / 四阶中性炭墨（深色） / 印泥朱砂单电压主色 */
 
 :root {
   --font-serif-display:
-    'Songti SC',
-    'STSong',
     'Noto Serif SC',
     'Source Han Serif SC',
+    'Songti SC',
+    'STSong',
     'SimSun',
     Georgia,
     serif;
   --font-sans:
+    'Segoe UI Variable',
     'PingFang SC',
     'Hiragino Sans GB',
-    'Segoe UI',
+    'Microsoft YaHei UI',
     'Microsoft YaHei',
     system-ui,
     -apple-system,
     sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
+  /* 浅色画廊白表面阶梯（纯白主画布 + 极淡中性灰侧栏与纸托） */
   --studio-surface: #ffffff;
   --studio-surface-overlay: rgba(255, 255, 255, 0.94);
   --studio-canvas: #ffffff;
-  --studio-editor-bg: #f5f4f1;
-  --studio-subtle: #f0efec;
-  --studio-card-fill: #e7e5e0;
-  --studio-card-fill-hover: #dfdcd5;
-  --studio-control-bg: #f2f1ee;
-  --studio-control-hover: #e5e3dc;
-  --studio-control-border: rgba(20, 20, 19, 0.08);
+  --studio-editor-bg: #f3f3f5;
+  --studio-subtle: #f7f7f8;
+  --studio-card-fill: #ededf0;
+  --studio-card-fill-hover: #e5e5e9;
+  --studio-control-bg: rgba(17, 17, 20, 0.045);
+  --studio-control-hover: rgba(17, 17, 20, 0.08);
+  --studio-control-border: rgba(17, 17, 20, 0.1);
   --studio-elevated-pill: #ffffff;
-  --studio-rail-active-bg: #181817;
-  --studio-rail-active-hover: #2d2c2a;
+  --studio-rail-active-bg: #171719;
+  --studio-rail-active-hover: #2c2c30;
   --studio-rail-active-fg: #ffffff;
-  --studio-text: #141413;
-  --studio-muted: #6f6d68;
-  --studio-border: #eceae5;
-  --studio-border-strong: #d9d6ce;
-  --studio-accent: #c8232c;
-  --studio-accent-hover: #a91b23;
-  --studio-accent-soft: #fcecee;
-  --studio-accent-soft-hover: #f8dce0;
+
+  /* 浅色墨色与发丝线 */
+  --studio-text: #161618;
+  --studio-muted: #6e6e73;
+  --studio-border: rgba(17, 17, 20, 0.075);
+  --studio-border-strong: rgba(17, 17, 20, 0.16);
+
+  /* 单电压印泥朱砂主色 */
+  --studio-accent: #b83a2e;
+  --studio-accent-hover: #9f2f24;
+  --studio-accent-soft: rgba(184, 58, 46, 0.08);
+  --studio-accent-soft-hover: rgba(184, 58, 46, 0.13);
   --studio-on-accent: #ffffff;
-  --studio-danger: #c8232c;
-  --studio-danger-soft: #fcecee;
-  --studio-danger-border: #f3c6c9;
+  --studio-danger: #b83a2e;
+  --studio-danger-soft: rgba(184, 58, 46, 0.085);
+  --studio-danger-border: rgba(184, 58, 46, 0.24);
   --studio-success: #1f7a45;
-  --studio-success-soft: #e9f6ee;
-  --studio-focus: #c8232c;
-  --studio-shadow: 0 4px 20px rgba(20, 20, 19, 0.08), 0 1px 4px rgba(20, 20, 19, 0.04);
-  --studio-radius: 12px;
+  --studio-success-soft: rgba(31, 122, 69, 0.085);
+  --studio-focus: #b83a2e;
+
+  /* 克制投影与统一圆角 */
+  --studio-shadow: 0 1px 2px rgba(17, 17, 20, 0.04), 0 10px 28px -12px rgba(17, 17, 20, 0.12);
+  --studio-card-shadow: 0 1px 2px rgba(17, 17, 20, 0.035), 0 6px 18px -14px rgba(17, 17, 20, 0.14);
+  --studio-radius: 10px;
   --ease-ink: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-paper: cubic-bezier(0.16, 1, 0.3, 1);
 
   /* HSL channels for @docx-editor.dev/vue native controls */
   --studio-surface-hsl: 0 0% 100%;
-  --studio-text-hsl: 60 3% 8%;
-  --studio-subtle-hsl: 45 11% 94%;
-  --studio-muted-hsl: 43 3% 42%;
-  --studio-accent-hsl: 357 70% 46%;
+  --studio-text-hsl: 240 4% 9%;
+  --studio-subtle-hsl: 240 6% 97%;
+  --studio-muted-hsl: 240 2% 44%;
+  --studio-accent-hsl: 5 60% 45%;
   --studio-on-accent-hsl: 0 0% 100%;
-  --studio-border-hsl: 43 13% 91%;
-  --studio-accent-soft-hsl: 352 73% 96%;
+  --studio-border-hsl: 240 5% 90%;
+  --studio-accent-soft-hsl: 5 55% 95%;
 
   font-family: var(--font-sans);
   font-synthesis: weight style;
@@ -69,49 +78,64 @@
   -webkit-font-smoothing: antialiased;
   color: var(--studio-text);
   background: var(--studio-surface);
+  color-scheme: light dark;
+}
+
+:root:has(> head > meta[name='color-scheme'][content='light']) {
   color-scheme: light;
 }
 
-:root[data-theme='dark'] {
-  --studio-surface: #151514;
-  --studio-surface-overlay: rgba(21, 21, 20, 0.94);
-  --studio-canvas: #151514;
-  --studio-editor-bg: #10100f;
-  --studio-subtle: #222220;
-  --studio-card-fill: #292825;
-  --studio-card-fill-hover: #32312d;
-  --studio-control-bg: #252522;
-  --studio-control-hover: #33322e;
-  --studio-control-border: rgba(255, 255, 255, 0.11);
-  --studio-elevated-pill: #32312d;
-  --studio-rail-active-bg: #f3f2ee;
-  --studio-rail-active-hover: #dedcd5;
-  --studio-rail-active-fg: #151514;
-  --studio-text: #f3f2ee;
-  --studio-muted: #a19e96;
-  --studio-border: #2b2b28;
-  --studio-border-strong: #3e3d38;
-  --studio-accent: #e5484d;
-  --studio-accent-hover: #f25f64;
-  --studio-accent-soft: #331b1c;
-  --studio-accent-soft-hover: #442325;
-  --studio-on-accent: #ffffff;
-  --studio-danger: #f26469;
-  --studio-danger-soft: #311a1b;
-  --studio-danger-border: #5c272a;
-  --studio-success: #46b974;
-  --studio-success-soft: #152b1e;
-  --studio-focus: #e5484d;
-  --studio-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+:root:has(> head > meta[name='color-scheme'][content='dark']) {
+  color-scheme: dark;
+}
 
-  --studio-surface-hsl: 60 2% 8%;
-  --studio-text-hsl: 48 15% 94%;
-  --studio-subtle-hsl: 60 3% 13%;
-  --studio-muted-hsl: 44 5% 58%;
-  --studio-accent-hsl: 358 75% 59%;
+:root[data-theme='dark'] {
+  /* 深色四阶中性炭墨 */
+  --studio-surface: #131314;
+  --studio-surface-overlay: rgba(19, 19, 20, 0.94);
+  --studio-canvas: #131314;
+  --studio-editor-bg: #0e0e0f;
+  --studio-subtle: #18181a;
+  --studio-card-fill: #222225;
+  --studio-card-fill-hover: #2b2b2f;
+  --studio-control-bg: rgba(255, 255, 255, 0.05);
+  --studio-control-hover: rgba(255, 255, 255, 0.09);
+  --studio-control-border: rgba(255, 255, 255, 0.095);
+  --studio-elevated-pill: #202023;
+  --studio-rail-active-bg: #f4f4f6;
+  --studio-rail-active-hover: #dfdfe4;
+  --studio-rail-active-fg: #131314;
+
+  /* 深色墨白与月光发丝线 */
+  --studio-text: #f3f3f5;
+  --studio-muted: #94949a;
+  --studio-border: rgba(255, 255, 255, 0.07);
+  --studio-border-strong: rgba(255, 255, 255, 0.16);
+
+  /* 深色印泥主色 */
+  --studio-accent: #d95649;
+  --studio-accent-hover: #e4695c;
+  --studio-accent-soft: rgba(217, 86, 73, 0.14);
+  --studio-accent-soft-hover: rgba(217, 86, 73, 0.22);
+  --studio-on-accent: #ffffff;
+  --studio-danger: #e4695c;
+  --studio-danger-soft: rgba(228, 105, 92, 0.14);
+  --studio-danger-border: rgba(228, 105, 92, 0.32);
+  --studio-success: #46b974;
+  --studio-success-soft: rgba(70, 185, 116, 0.14);
+  --studio-focus: #d95649;
+
+  --studio-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), 0 14px 32px -12px rgba(0, 0, 0, 0.65);
+  --studio-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 24px -16px rgba(0, 0, 0, 0.72);
+
+  --studio-surface-hsl: 240 4% 8%;
+  --studio-text-hsl: 240 10% 95%;
+  --studio-subtle-hsl: 240 4% 10%;
+  --studio-muted-hsl: 240 3% 59%;
+  --studio-accent-hsl: 5 65% 57%;
   --studio-on-accent-hsl: 0 0% 100%;
-  --studio-border-hsl: 60 4% 15%;
-  --studio-accent-soft-hsl: 357 31% 15%;
+  --studio-border-hsl: 240 4% 16%;
+  --studio-accent-soft-hsl: 5 35% 16%;
 
   color-scheme: dark;
 }

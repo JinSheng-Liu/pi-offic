@@ -1,5 +1,5 @@
 import {digest, problem} from './document/package.mjs'
-import {authorizeDocumentTool} from './document-tool-policy.mjs'
+import {assertTaskPlanned,authorizeDocumentTool} from './document-tool-policy.mjs'
 
 export const textToolResult = value => ({content:[{type:'text',text:JSON.stringify(value)}],details:value})
 
@@ -46,6 +46,7 @@ export function wrapDocumentTool(tool, {store,id,getTask,readInspection}) {
     ...tool,
     async execute(call, input, signal, ...rest) {
       const task=getTask()
+      assertTaskPlanned(task,name,input)
       const key=task&&digest(stableJson([task.currentRevision,name,input]))
       const failure=task?.failedCalls.get(key)
       if (failure) {

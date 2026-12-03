@@ -24,12 +24,38 @@ const chapterTitle = /^(?:第[一二三四五六七八九十百零〇\d]+章(?:\
 const labelledTitle = /^(论文题目|论文题名|中文题目|英文题目|英文题名|Title)\s*[:：][ \u3000]*(\S.*)$/iu
 const catalogueStyle = /^(?:(?:[一二三四五六七八九\d]级目录|目录\s*\d+)|TOC\s*\d*|Table of Figures)$/iu
 const listHeadings = [
-  ['figureListHeading', /^(?:插图|插图清单|图目录|ListofFigures|TableofFigures)$/iu],
-  ['tableListHeading', /^(?:表格|附表清单|表目录|ListofTables)$/iu],
+  ['figureListHeading', /^(?:插图|插图清单|图目录|ListofFigures|TableofFigures)$/iu, /^(?:图|fig(?:ure)?\.?)\s*\d/iu],
+  ['tableListHeading', /^(?:表格|附表清单|表目录|ListofTables)$/iu, /^(?:表|table)\s*\d/iu],
 ]
+// 清单标题常在去格式时失去大纲级别。前置区及其紧随的条目可独立提供定位依据。
+export function listHeadingCandidates(data, {toc, chapter}) {
+  const front = data.paragraphs.filter(p => p.index > toc && p.index < (chapter ?? Infinity) && p.text.trim())
+  return new Map(listHeadings.map(([id, title, entry]) => [id, front.filter((paragraph, position) => {
+    const p = paragraph
+    if (p.tableNestingLevel || p.role === 'toc' || catalogueStyle.test(p.styleName ?? '') ||
+      !title.test(p.text.replace(/\s/gu, ''))) return false
+    return chapter !== undefined && (p.role === 'heading' || entry.test(front[position + 1]?.text.trim() ?? ''))
+  }).map(p => p.index)]))
+}
+
 const abstractHeadingIds = new Map([['abstract', 'chineseAbstractHeading'], ['englishAbstract', 'englishAbstractHeading']])
 const researchRecord = /^攻读(?:硕士|博士|学位)(?:学位)?期间(?:的)?(?:科研情况|研究成果|科研成果|发表的论文)$/u
 const protectedBack = new Set(['acknowledgments','appendix','researchRecord'])
+const backHeadingIds = new Map([['references','referencesHeading'], ['acknowledgments','acknowledgmentsHeading'],
+  ['appendix','appendixHeading'], ['researchRecord','researchRecordHeading']])
+
+export function backHeadingCandidates(data, layout = thesisLayout(data)) {
+  const paragraphs = new Map(data.paragraphs.map(p => [p.index,p]))
+  const candidates = new Map([...backHeadingIds.values()].map(id => [id,[]]))
+  for (const [index,region] of layout.markers) {
+    const id = backHeadingIds.get(region), p = paragraphs.get(index)
+    if (id && p?.role === 'heading' && p.heading === 1 && !p.tableNestingLevel &&
+        (layout.toc === undefined || layout.chapter !== undefined && index >= layout.chapter)) {
+      candidates.get(id).push(index)
+    }
+  }
+  return candidates
+}
 
 export function thesisLayout(data, coverage = documentCoverage(data)) {
   const markers = new Map(coverage.regions.filter(item => item.region !== 'body').flatMap(item => item.headingIndices.map(index => [index, item.region])))
@@ -67,6 +93,35 @@ export function templateTableIndices(data, layout = thesisLayout(data)) {
 
 const proseWithOutline = p => p.role==='heading' && /^(?:Normal|正文)$/iu.test(p.styleName??'') &&
   /^第[一二三四五六七八九十百零〇\d]+章[^\s、.．]/u.test(p.text.trim()) && /[。！？；]$/u.test(p.text.trim())
+
+function inferBoundedHeadings(paragraphs, roles) {
+  const digits = '〇一二三四五六七八九'
+  const ordinal = value => {
+    const [tens, units] = value.split('十')
+    return units === undefined ? digits.indexOf(tens) : (tens ? digits.indexOf(tens) : 1) * 10 + (units ? digits.indexOf(units) : 0)
+  }
+  const candidates = paragraphs.flatMap(p => {
+    const role = roles.get(p.index)
+    if ((role !== 'unknown' && !/^heading[1-4]$/u.test(role ?? '')) || p.tableNestingLevel || p.textTruncated || p.text.length > 80) return []
+    const marker = /^([一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九])、[^\t\r\n\f\v]+$/u.exec(p.text.trim())
+    return marker ? [{p, role, number:ordinal(marker[1])}] : []
+  })
+  let left = -1
+  for (const [right, next] of candidates.entries()) {
+    if (next.role === 'unknown') continue
+    const previous = candidates[left]
+    if (previous?.role === next.role && previous.p.style === next.p.style && right > left + 1) {
+      const between = candidates.slice(left + 1, right)
+      // 只补齐被同级标题夹住的连续序号；有重复、缺号或样式不同就不猜。
+      if (next.number === previous.number + right - left && between.every(({p,number}, i) =>
+        number === previous.number + i + 1 && p.style === previous.p.style)) {
+        for (const {p} of between) roles.set(p.index,next.role)
+      }
+    }
+    left = right
+  }
+}
+
 export function layoutTemplateRoles(data, modern, rules) {
   const layout = thesisLayout(data)
   const { markers, toc, chapter } = layout
@@ -77,12 +132,8 @@ export function layoutTemplateRoles(data, modern, rules) {
       if (matches.length === 1) sectionHeadings.set(matches[0][0], id)
     }
     if (toc !== undefined) sectionHeadings.set(toc, 'contentsHeading')
-    if (toc !== undefined && chapter !== undefined) {
-      for (const [id, pattern] of listHeadings) {
-        const candidates = data.paragraphs.filter(p => p.index > toc && p.index < chapter && p.role === 'heading' &&
-          !p.tableNestingLevel && !catalogueStyle.test(p.styleName ?? '') && pattern.test(p.text.replace(/\s/gu, '')))
-        if (candidates.length === 1) sectionHeadings.set(candidates[0].index, id)
-      }
+    for (const [id, indices] of [...listHeadingCandidates(data, layout), ...backHeadingCandidates(data, layout)]) {
+      if (indices.length === 1) sectionHeadings.set(indices[0], id)
     }
   }
   const coverTitles = new Map(modern ? layout.titles.map(title=>[title.index,title.id]) : [])
@@ -140,5 +191,6 @@ export function layoutTemplateRoles(data, modern, rules) {
       roles.set(index, styledRole || (manualHeading.test(candidate) && !/[。！？；!?;]$/u.test(candidate) ? 'unknown' : 'body'))
     }
   }
+  if (modern) inferBoundedHeadings(data.paragraphs, roles)
   return roles
 }

@@ -12,7 +12,11 @@ import {bindCaptionListPages} from './objects/caption-list-pages.mjs'
 import { swapPictureMedia } from './objects/swap-picture-media.mjs'
 import { readStructure } from './structure-read.mjs'
 import { keepCaptionedTableOpenings } from './tables/table-layout.mjs'
+import { fitTableWidths } from './tables/table-width.mjs'
 import { normalizeTemplatePagination } from './templates/template-pagination-flow.mjs'
+import { normalizeLegacyObjectFlow } from './objects/template-legacy-flow.mjs'
+import { restoreDisplayMath } from './objects/display-math.mjs'
+import { repairNativeMath } from './objects/native-matrix.mjs'
 
 // Pure document computation: no storage or commit side effects.
 export async function computeBatch({source, reference, batch, revision}, signal) {
@@ -49,16 +53,31 @@ export async function computeBatch({source, reference, batch, revision}, signal)
     result = swapPictureMedia(source, batch, signal)
     summary = '按明确授权纠正两张图片的对应关系'
   } else if(batch.kind==='caption-list-pages') {
-    result=await bindCaptionListPages(source,signal)
+    result=await bindCaptionListPages(source,signal,{optional:batch.optional})
     summary='绑定图表清单页码域'
+  } else if (batch.kind === 'template-table-widths') {
+    result = fitTableWidths(source, batch.operations, signal)
+    summary = '适配正文表格版心'
   } else if (batch.kind === 'table-caption-pagination') {
     const {data, mainDocument} = readStructure(source)
     const bytes = keepCaptionedTableOpenings(source, data, mainDocument, signal)
     result = {bytes, affected:bytes === source ? 0 : 1, validation:{checks:['仅在可定位的表题和表头写入与下段同页']}}
     summary = '设置表题和表头同页约束'
+  } else if (batch.kind === 'template-legacy-object-flow') {
+    result = normalizeLegacyObjectFlow(source, batch.firstIndex, signal, batch)
+    summary = '整理浮动题注和表格图片'
   } else if (batch.kind === 'template-pagination-flow') {
-    result = normalizeTemplatePagination(source, batch.firstIndex, signal)
+    result = normalizeTemplatePagination(source, batch.firstIndex, signal, batch)
     summary = '整理正文标题分页与图题位置'
+  } else if (batch.kind === 'template-display-math') {
+    const native = batch.hasNativeMath ? repairNativeMath(source, signal, batch) : {bytes:source,count:0}
+    result = await restoreDisplayMath(native.bytes, signal, batch)
+    if (native.count) {
+      result.affected += native.count
+      result.verification.nativeMath = native.count
+      result.validation.checks.push(`已回读 ${native.count} 处原生公式结构修复`)
+    }
+    summary = '整理文档中的数学公式'
   } else if (batch.kind === 'update-style') {
     result = updateStyle(source,batch,revision)
     summary = `更新段落样式：${result.affected} 处引用`

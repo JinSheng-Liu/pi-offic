@@ -4,7 +4,7 @@ import {once} from 'node:events'
 import {paragraphDocument} from '../test/helpers/docx-fixture.mjs'
 import {inspect} from '../server/engine.mjs'
 const root=resolve('output/task-checklist-live-'+Date.now())
-await mkdir(root,{recursive:true});process.env.PI_DOCX_DATA_DIR=root
+await mkdir(root,{recursive:true});process.env.DOCX_DATA_DIR=root
 const {startServer}=await import('../server/api.mjs')
 const server=startServer({port:0});await once(server,'listening')
 const base='http://127.0.0.1:'+server.address().port

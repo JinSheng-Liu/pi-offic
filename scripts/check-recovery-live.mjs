@@ -3,9 +3,9 @@ import {resolve} from 'node:path'
 import {once} from 'node:events'
 const id=process.argv[2],root=resolve('output/recovery-live-'+Date.now())
 if(!/^[a-f0-9-]{36}$/.test(id || ''))throw new Error('请提供脱敏工作区的文档 ID；此诊断会请求已配置的模型服务')
-const source=resolve(process.env.PI_DOCX_DATA_DIR || 'data/documents',id)
+const source=resolve(process.env.DOCX_DATA_DIR || 'data/documents',id)
 await mkdir(root,{recursive:true});await cp(source,root+'/'+id,{recursive:true})
-process.env.PI_DOCX_DATA_DIR=root
+process.env.DOCX_DATA_DIR=root
 const {startServer}=await import('../server/api.mjs')
 const server=startServer({port:0});await once(server,'listening')
 const base='http://127.0.0.1:'+server.address().port

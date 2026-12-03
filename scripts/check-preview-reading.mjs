@@ -9,8 +9,8 @@ import { documentFixture, richParagraph } from '../test/helpers/docx-fixture.mjs
 
 const staticRoot = resolve(process.argv[2] || 'dist')
 await readFile(join(staticRoot, 'index.html'))
-const { chromium } = await import(process.env.PI_PLAYWRIGHT_CORE || 'playwright-core')
-const root = await mkdtemp(join(process.env.PI_SCRATCH_DIR || tmpdir(), 'docx-reading-'))
+const { chromium } = await import(process.env.PLAYWRIGHT_CORE_PATH || 'playwright-core')
+const root = await mkdtemp(join(process.env.QA_SCRATCH_DIR || tmpdir(), 'docx-reading-'))
 const mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 const viewport = '[data-testid="docx-editor-scroll"]'
 const listen = async server => {
@@ -98,8 +98,8 @@ async function observe(page) {
 
 try {
   Object.assign(process.env, {
-    PI_DOCX_DATA_DIR: root,
-    OPENAI_API_KEY: 'synthetic-only', PI_API_BASE_URL: (await listen(model)) + '/v1', PI_MODEL: 'test',
+    DOCX_DATA_DIR: root,
+    MODEL_API_KEY: 'synthetic-only', MODEL_BASE_URL: (await listen(model)) + '/v1', MODEL_ID: 'test',
   })
   const { createApiMiddleware } = await import('../server/api.mjs')
   const serve = createApiMiddleware({ staticRoot })
@@ -110,7 +110,7 @@ try {
     void deliver.promise.then(() => serve(req, res))
   })
   const origin = await listen(app)
-  browser = await chromium.launch({ executablePath: process.env.PI_CHROME, headless: true, args: ['--disable-background-networking'] })
+  browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true, args: ['--disable-background-networking'] })
 
   let largeBase
   for (const scenario of ['no-follow', 'wheel-reflow', 'large-reflow', 'large-wheel-handoff']) {

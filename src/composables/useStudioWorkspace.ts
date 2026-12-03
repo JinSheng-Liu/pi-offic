@@ -1,12 +1,13 @@
-import { createWorkspaceDocumentIO } from './workspace-document-io'
-import { applyReplyTextEvent } from './workspace-reply-stream'
+import { createWorkspaceDocumentIO, type DirectoryPreviewUpdate } from './workspace-document-io'
+import { applyAgentActivity, applyReplyTextEvent } from './workspace-reply-stream'
 import { bodyStoryRoot, storyParagraphs, paragraphTextOf, paraIdOf } from '@docx-editor.dev/core/store'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import type { DocxEditorInstance } from '@docx-editor.dev/core/editor'
 import type { DocxEditorRef } from '@docx-editor.dev/vue'
 import { createBlankDocumentBytes } from '../../shared/blank-document.mjs'
 import type { DocumentMeta, ChatLine } from '../types'
-import { api, consumeEvents } from '../lib/api'
+import { consumeEvents } from '../lib/api'
+import type { useWorkspaceRequests } from './useWorkspaceRequests'
 import { createDraftRefreshQueue } from '../lib/editor-events'
 import { readStyleCatalog, type StyleCatalog } from '../lib/document-style-catalog'
 import type { LayoutTemplate, SampleTemplate, TemplateDecision, TemplatePageDecision, TemplateTaskResult } from '../layoutTemplates'
@@ -20,10 +21,13 @@ export type SelectionContext = {
 const blankDraftId = 'local-blank-draft'
 const docxContentType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 
-export function useStudioWorkspace(options?: {
+export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceRequests>, options?: {
   isDocumentViewActive?: () => boolean
   getEditorFrame?: () => HTMLElement | null
+  onAccountRequired?: (status: number) => void
+  onTaskSettled?: () => void
 }) {
+  const { api, fetchWorkspace } = requests
   const navigationReady = ref(false)
   onMounted(() => {
     navigationReady.value = true
@@ -40,6 +44,7 @@ export function useStudioWorkspace(options?: {
   const fileName = ref('未打开文档')
   const revision = ref(0)
   const previewRevision = ref(0)
+  const directoryPreviewUpdate = shallowRef<DirectoryPreviewUpdate | null>(null)
   const dirty = ref(false)
   const isBlankDraft = computed(() => documentId.value === blankDraftId)
   const needsSave = computed(() => isBlankDraft.value || dirty.value)
@@ -51,6 +56,7 @@ export function useStudioWorkspace(options?: {
   let editGeneration = 0
   const modelConfigured = ref(false)
   const backendReady = ref(false)
+  const nativeTocPageCacheReady = ref(false)
   const assistantOpen = ref(true)
   const recentOpen = ref(false)
   const settingsOpen = ref(false)
@@ -79,7 +85,6 @@ export function useStudioWorkspace(options?: {
   const selectedSample = ref<SampleTemplate | null>(null)
   let importedHomeFile: { file: File; id: string } | null = null
   const lastTemplateTask = ref<TemplateTaskResult | null>(null)
-  const activeTool = ref('')
   const previewSyncFailed = ref(false)
   const pausing = ref(false)
   const selectionContext = ref<SelectionContext | null>(null)
@@ -118,7 +123,7 @@ export function useStudioWorkspace(options?: {
     agentBlockId.value = ids[0]!
     const firstText = (part && paragraphTextOf(part, ids[0]!)) || ''
     agentActionText.value =
-      summary || firstText.trim().slice(0, 32) || '正在校排'
+      summary || firstText.trim().slice(0, 32) || '正在排版'
     agentSnippet.value =
       ids.length > 1 ? `共 ${ids.length} 个区域` : '当前段落'
   }
@@ -211,8 +216,13 @@ export function useStudioWorkspace(options?: {
   )
   const pendingTask = computed(() => current.value?.activeTask)
   const editingBlocked = computed(() => closingBlocked.value || pendingTask.value?.state === 'running')
-  const exportBlocked = computed(() => !documentId.value || saving.value || documentBusy.value ||
-    refreshingAfterTask.value || previewBehind.value || Boolean(dirty.value && editingBlocked.value))
+  const exportBlocked = computed(() => {
+    const update = directoryPreviewUpdate.value
+    const directoryOnly = update?.id === documentId.value &&
+      update.from === previewRevision.value && update.to === revision.value && !dirty.value
+    return !documentId.value || saving.value || documentBusy.value || refreshingAfterTask.value ||
+      (previewBehind.value && !directoryOnly) || (dirty.value && editingBlocked.value)
+  })
 
   const chatLines = computed(
     () => messagesByDocument.value[documentId.value] || [],
@@ -223,9 +233,9 @@ export function useStudioWorkspace(options?: {
       return '文档正在同步预览，请稍后发送'
     if (saving.value) return '文档正在保存，请稍后发送'
     if (!documentId.value) return '请先打开或新建文档'
-    if (isBlankDraft.value) return '请先保存空白文稿，再发送校排要求'
+    if (isBlankDraft.value) return '请先保存文档。'
     if (!backendReady.value)
-      return '服务需要更新，暂不能校排。'
+      return '请更新本地服务后重试。'
     return ''
   })
 
@@ -238,7 +248,7 @@ export function useStudioWorkspace(options?: {
     const meta = await api<DocumentMeta>(`/api/documents/${id}`)
     // 编辑器只载入与元数据匹配的工作稿，避免把旧字节交给新修订的操作。
     const [file, history] = await Promise.all([
-      fetch(`/api/documents/${id}/file?revision=${meta.revision}`),
+      fetchWorkspace(`/api/documents/${id}/file?revision=${meta.revision}`),
       api<{ messages: ChatLine[]; templateResult?: TemplateTaskResult | null }>(`/api/documents/${id}/chat`),
     ])
     if (!file.ok) throw new Error('无法读取当前工作稿')
@@ -265,6 +275,10 @@ export function useStudioWorkspace(options?: {
       ? documents.value.map((d) => (d.id === meta.id ? meta : d))
       : [meta, ...documents.value]
     const last = lastTemplateTask.value
+    if (last && last.state === 'complete' && meta.validation?.nativeTocPageCache && last.currentRevision !== undefined && meta.revision === last.currentRevision + 1) {
+      lastTemplateTask.value = { ...last, currentRevision: meta.revision }
+      return
+    }
     if (last && last.taskId !== meta.activeTask?.id && !(last.templateApplication.sample && last.state === 'complete' && last.currentRevision === meta.revision)) lastTemplateTask.value = null
   }
 
@@ -535,7 +549,6 @@ export function useStudioWorkspace(options?: {
     selectedTemplate.value = null
     selectedSample.value = null
     lastTemplateTask.value = null
-    activeTool.value = ''
     errorMessage.value = ''
     recentOpen.value = false
   }
@@ -675,7 +688,7 @@ export function useStudioWorkspace(options?: {
       const bytes = await editorRef.value.save()
       if (bytes) return bytes
     }
-    const response = await fetch(`/api/documents/${documentId.value}/file`)
+    const response = await fetchWorkspace(`/api/documents/${documentId.value}/file`)
     if (!response.ok) throw new Error('无法读取当前工作文档')
     return response.arrayBuffer()
   }
@@ -701,38 +714,25 @@ export function useStudioWorkspace(options?: {
     await runMessage()
   }
 
-  async function resumeTask() {
-    const id = pendingTask.value?.id
-    if (id) await runMessage({ resumeTaskId: id })
-  }
-
   async function runMessage(runOptions?: {
-    resumeTaskId?: string
     resumeTemplate?: {
       task: TemplateTaskResult
       decisions: TemplateDecision[]
       pageDecision?: TemplatePageDecision
     }
   }) {
-    const resumeTaskId = runOptions?.resumeTaskId
     const resumeTemplate = runOptions?.resumeTemplate
-    const template = resumeTemplate || resumeTaskId ? null : selectedTemplate.value
-    const sample = resumeTemplate || resumeTaskId || template ? null : selectedSample.value
+    const template = resumeTemplate ? null : selectedTemplate.value
+    const sample = resumeTemplate || template ? null : selectedSample.value
     const draft = chatInput.value.trim()
     const prompt =
       draft ||
       (resumeTemplate
         ? '继续此模板任务'
-        : resumeTaskId
-          ? '继续处理剩余要求'
-          : template || sample
-            ? '按模板排版'
-            : '')
+        : template || sample
+          ? '按模板排版'
+          : '')
     if (!prompt || isBlankDraft.value) return
-    if (!modelConfigured.value) {
-      settingsOpen.value = true
-      return
-    }
     if (sendBlockedReason.value) return
     const activeSelection = selectionContext.value
     if (template && activeSelection && activeSelection.paragraphIndex === undefined) {
@@ -750,7 +750,7 @@ export function useStudioWorkspace(options?: {
     let latestChangeTargets: number[] = []
     let latestChangeSummary = ''
     const wirePrompt =
-      activeSelection && !template && !sample && !resumeTemplate && !resumeTaskId
+      activeSelection && !template && !sample && !resumeTemplate
         ? `[当前编辑器选区提示：${activeSelection.paragraphIndex !== undefined ? `段落索引 ${activeSelection.paragraphIndex}，` : ''}选中文字“${activeSelection.text}”。若以下要求针对当前选中内容，请优先作用于该范围；若明确针对全文，则按全文执行。]\n${prompt}`
         : prompt
     messagesByDocument.value[targetDocId] ||= []
@@ -766,13 +766,22 @@ export function useStudioWorkspace(options?: {
     const reply = reactive<ChatLine>({
       role: 'assistant',
       text: '',
-      status: '正在等待模型响应',
+      status: '正在处理文档',
+      activities: [],
       steps: [],
     })
     lines.push(reply)
     chatInput.value = ''
     selectionContext.value = null
-    activeTool.value = ''
+
+    function restoreAccountInput(status: number) {
+      if (documentId.value !== targetDocId) return
+      if (!chatInput.value) chatInput.value = draft
+      if (template && !selectedTemplate.value) selectedTemplate.value = template
+      if (sample && !selectedSample.value) selectedSample.value = sample
+      if (activeSelection && !selectionContext.value) selectionContext.value = activeSelection
+      options?.onAccountRequired?.(status)
+    }
 
     let firstCommitNoticeAt: number | undefined
     let measuredFirstPreview = false
@@ -791,15 +800,14 @@ export function useStudioWorkspace(options?: {
     )
 
     try {
-      const response = await fetch(`/api/documents/${targetDocId}/chat`, {
+      const response = await fetchWorkspace(`/api/documents/${targetDocId}/chat`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           message: wirePrompt,
           revision: revision.value,
-          ...(!template && !sample && !resumeTemplate && !resumeTaskId && activeSelection?.exact ? {selection:activeSelection.exact} : {}),
+          ...(!template && !sample && !resumeTemplate && activeSelection?.exact ? {selection:activeSelection.exact} : {}),
           ...(sample ? {sampleTemplate:sample} : {}),
-          ...(resumeTaskId ? { resumeTaskId } : {}),
           ...(template
             ? {
                 template: {
@@ -828,6 +836,8 @@ export function useStudioWorkspace(options?: {
       if (response.ok && template) {
         selectedTemplate.value = null
         lastTemplateTask.value = null
+      } else if (response.status === 401 || response.status === 402) {
+        restoreAccountInput(response.status)
       } else if (!response.ok && (template || sample || resumeTemplate)) {
         if (!chatInput.value) chatInput.value = draft
         if (!selectionContext.value && template) selectionContext.value = activeSelection
@@ -835,16 +845,13 @@ export function useStudioWorkspace(options?: {
 
       let completed = false
       const updateReplyChecklist = (items: { id: string; label: string; state: string; reason?: string; question?: string }[]) => {
-        reply.steps = [
-          ...reply.steps!.filter(step => step.category !== 'checklist'),
-          ...items.map(item => ({
-            id: `requirement-${item.id}`,
-            label: item.label,
-            state: item.state,
-            category: 'checklist' as const,
-            detail: [...new Set([item.reason, item.question].filter(Boolean))].join('；'),
-          })),
-        ]
+        reply.steps = items.map(item => ({
+          id: `requirement-${item.id}`,
+          label: item.label,
+          state: item.state,
+          category: 'checklist',
+          detail: [...new Set([item.reason, item.question].filter(Boolean))].join('；'),
+        }))
       }
       const handleEvent = async (event: string, payload: any) => {
         if (event === 'status') {
@@ -852,48 +859,8 @@ export function useStudioWorkspace(options?: {
           if (payload.message) reply.status = payload.message
           else if (payload.state === 'running') reply.status = '正在处理文档'
         }
+        applyAgentActivity(reply, event, payload)
         applyReplyTextEvent(reply, event, payload)
-        if (event === 'tool') {
-          const label = payload.label || payload.name
-          const step = reply.steps!.find((item) => item.id === payload.id)
-          if (step) {
-            step.state = payload.state
-            step.label = label
-          } else {
-            reply.steps!.push({
-              id: payload.id,
-              label,
-              state: payload.state,
-              category: 'tool',
-            })
-          }
-          activeTool.value = payload.state === 'running' ? label : ''
-          reply.status =
-            payload.state === 'running' ? label : '正在等待模型继续处理'
-        }
-        if (event === 'plan' && Array.isArray(payload.steps)) {
-          for (const planStep of payload.steps) {
-            const id = `plan-${payload.planIndex ?? 0}-${planStep.index}`
-            const existing = reply.steps!.find((item) => item.id === id)
-            const mappedState =
-              planStep.state === 'committed'
-                ? 'complete'
-                : planStep.state === 'failed'
-                  ? 'error'
-                  : planStep.state
-            if (existing) {
-              existing.state = mappedState
-              existing.label = planStep.label
-            } else {
-              reply.steps!.push({
-                id,
-                label: planStep.label,
-                state: mappedState,
-                category: 'plan',
-              })
-            }
-          }
-        }
         if (event === 'checklist' && Array.isArray(payload.items)) updateReplyChecklist(payload.items)
         if (
           event === 'document' &&
@@ -903,13 +870,6 @@ export function useStudioWorkspace(options?: {
           firstCommitNoticeAt ??= performance.now()
           revision.value = payload.revision
           reply.savedChanges = true
-          reply.steps!.push({
-            id: `saved-${payload.revision}`,
-            label: '已保存修改',
-            detail: payload.summary || undefined,
-            state: 'complete',
-            category: 'save',
-          })
           if (Array.isArray(payload.changeTargets) && payload.changeTargets.length) {
             latestChangeTargets = payload.changeTargets
             latestChangeSummary = payload.summary || ''
@@ -952,6 +912,8 @@ export function useStudioWorkspace(options?: {
                   : reply.savedChanges ? '校排已完成' : '对话结束'
         }
         if (event === 'error') {
+          const status = payload.status
+          if (status === 401 || status === 402) restoreAccountInput(status)
           throw new Error(payload.message)
         }
       }
@@ -959,14 +921,15 @@ export function useStudioWorkspace(options?: {
       if (!completed) throw new Error('连接提前结束，未收到任务完成确认')
     } catch (error) {
       reply.status = '未完成'
-      reply.taskNote = error instanceof Error ? error.message : '校排失败，请重试。'
+      reply.taskNote = error instanceof Error ? error.message : '处理失败，请重试。'
     } finally {
       // 回复结束后再读取宿主终态，确保任务状态和编辑器里的工作稿同步。
-      for (const step of reply.steps || []) {
-        if (step.state === 'running') step.state = reply.status === '已暂停' ? 'cancelled' : 'blocked'
-      }
+      options?.onTaskSettled?.()
       refreshingAfterTask.value = true
       aiBusy.value = false
+      for (const activity of reply.activities ?? []) {
+        if (activity.state === 'running') activity.state = 'cancelled'
+      }
       if (!dirty.value && targetDocId) {
         try {
           await refreshMetadataOnly(targetDocId)
@@ -989,7 +952,6 @@ export function useStudioWorkspace(options?: {
       }
       refreshingAfterTask.value = false
       clearAgentCursor()
-      activeTool.value = ''
       pausing.value = false
     }
   }
@@ -1045,9 +1007,10 @@ export function useStudioWorkspace(options?: {
     })
   }
 
-  const { syncPreview, saveFile, exportFile, exporting } = createWorkspaceDocumentIO({
-    editorRef, documentId, fileName, revision, previewRevision, dirty, saving,
+  const { syncPreview, saveFile, exportFile, exporting } = createWorkspaceDocumentIO(requests, {
+    editorRef, documentId, fileName, revision, previewRevision, directoryPreviewUpdate, dirty, saving,
     previewBehind, isBlankDraft, exportBlocked, pendingTask, errorMessage, styleCatalog,
+    canRefreshDirectory: computed(() => nativeTocPageCacheReady.value && !aiBusy.value && !documentBusy.value && !refreshingAfterTask.value && !dirty.value && !saving.value && !pendingTask.value),
     previewSyncFailed, getEditGeneration: () => editGeneration, updateMetadata,
     getEditorFrame: options?.getEditorFrame,
   })
@@ -1073,8 +1036,9 @@ export function useStudioWorkspace(options?: {
         'single-working-document',
       ].every((capability) => health.capabilities?.includes(capability))
       if (!backendReady.value) {
-        errorMessage.value = '服务需要更新，暂不能校排。'
+        errorMessage.value = '请更新本地服务后重试。'
       }
+      nativeTocPageCacheReady.value = health.capabilities?.includes('native-toc-page-cache') === true
       modelConfigured.value = health.modelConfigured
       modelName.value = settings.model
       modelBaseUrl.value = settings.baseUrl
@@ -1126,7 +1090,6 @@ export function useStudioWorkspace(options?: {
     selectedSample,
     lastTemplateTask,
     resumeTemplateTask,
-    activeTool,
     agentCursorActive,
     agentBlockId,
     agentBlockIds,
@@ -1134,9 +1097,7 @@ export function useStudioWorkspace(options?: {
     agentActionText,
     previewSyncFailed,
     retryPreview,
-    pendingTask,
     editingBlocked,
-    resumeTask,
     pausing,
     selectionContext,
     clearSelectionContext,

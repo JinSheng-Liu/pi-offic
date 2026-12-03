@@ -9,32 +9,55 @@ import { paragraphDocument } from '../test/helpers/docx-fixture.mjs'
 import { format } from '../server/engine.mjs'
 import { readOoxmlDocument } from '../server/document/ooxml-reader.mjs'
 import { unpack } from '../server/document/package.mjs'
+import { DocumentStore } from '../server/store.mjs'
 
-const root = await mkdtemp(join(process.env.PI_SCRATCH_DIR || tmpdir(),'docx-style-gallery-'))
-Object.assign(process.env,{PI_DOCX_DATA_DIR:root,OPENAI_API_KEY:''})
-const { chromium } = await import(process.env.PI_PLAYWRIGHT_CORE || 'playwright-core')
+const root = await mkdtemp(join(process.env.QA_SCRATCH_DIR || tmpdir(),'docx-style-gallery-'))
+Object.assign(process.env,{DOCX_DATA_DIR:root,MODEL_API_KEY:''})
+const { chromium } = await import(process.env.PLAYWRIGHT_CORE_PATH || 'playwright-core')
 const type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 let server, browser, model
+const efforts = []
+const publicUpdate = '我会先登记首段字号，再核对保存稿。'
 const batchEntered=Promise.withResolvers(), releaseBatch=Promise.withResolvers()
+const releaseFinalReply=Promise.withResolvers()
+const releaseFormatting=Promise.withResolvers()
+const applyDocumentFormat=DocumentStore.prototype.apply
+let heldDocumentId
 try {
   model = createServer(async (req,res)=>{
     let body=''
     for await (const chunk of req) body+=chunk
     const request=JSON.parse(body)
-    const hasToolResult=request.messages.some(message=>message.role==='tool')
-    if (hasToolResult) {
+    efforts.push(request.reasoning_effort)
+    const lastCall=request.messages.filter(message=>message.role==='assistant').flatMap(message=>message.tool_calls||[]).at(-1)
+    const stage = lastCall?.id
+    const formatting = stage === 'style-test-format'
+    if (formatting) {
       batchEntered.resolve()
       await releaseBatch.promise
     }
-    const call={index:0,id:'style-test-format',type:'function',function:{name:'apply_formatting',arguments:JSON.stringify({revision:1,operations:[{scope:'indices',indices:[0],font:{size:16}}]})}}
+    const script = {
+      start: ['style-test-checklist','update_task_checklist',{items:[{id:'first-font',label:'首段字号',state:'pending'}]}],
+      'style-test-checklist': ['style-test-skill','load_document_skill',{name:'docx-formatting'}],
+      'style-test-skill': ['style-test-read-1','inspect_document',{view:'paragraphs',indices:[0]}],
+      'style-test-read-1': ['style-test-read-2','inspect_document',{view:'paragraphs',indices:[0]}],
+      'style-test-read-2': ['style-test-format','apply_formatting',{revision:1,operations:[{scope:'indices',indices:[0],font:{size:16}}]}],
+    }
+    const next = script[stage || 'start']
+    const call = next && {index:0,id:next[0],type:'function',function:{name:next[1],arguments:JSON.stringify(next[2])}}
     const frame=(delta,finish_reason=null)=>`data: ${JSON.stringify({id:'mock-reply',object:'chat.completion.chunk',created:1,model:'test-model',choices:[{index:0,delta,finish_reason}]})}\n\n`
     res.writeHead(200,{'content-type':'text/event-stream'})
-    const end=hasToolResult
-    res.write(end ? frame({role:'assistant',content:'本次只调整了首段字号。'}) : frame({role:'assistant',tool_calls:[call]}))
+    const end=formatting
+    if (!lastCall) res.write(frame({role:'assistant',reasoning_content:'PRIVATE_VENDOR_TEST',content:`<think>PRIVATE_INLINE_TEST</think>${publicUpdate}`}))
+    if (end) {
+      res.write(frame({role:'assistant',reasoning_content:'PRIVATE_VENDOR_TEST_FINAL'}))
+      await releaseFinalReply.promise
+      res.write(frame({role:'assistant',content:'本次只调整了首段字号。'}))
+    } else res.write(frame({role:'assistant',tool_calls:[call]}))
     res.end(frame({},end?'stop':'tool_calls')+'data: [DONE]\n\n')
   }).listen(0,'127.0.0.1')
   await once(model,'listening')
-  Object.assign(process.env,{OPENAI_API_KEY:'synthetic-only',PI_API_BASE_URL:`http://127.0.0.1:${model.address().port}/v1`,PI_MODEL:'test-model'})
+  Object.assign(process.env,{MODEL_API_KEY:'synthetic-only',MODEL_BASE_URL:`http://127.0.0.1:${model.address().port}/v1`,MODEL_ID:'test-model'})
   const { createApiMiddleware } = await import('../server/api.mjs')
   server = createServer(createApiMiddleware({staticRoot:resolve(process.argv[2] || 'dist')})).listen(0,'127.0.0.1')
   await once(server,'listening')
@@ -64,7 +87,7 @@ try {
     assert.equal(response.status,200)
     return Buffer.from(await response.arrayBuffer())
   }
-  browser = await chromium.launch({executablePath:process.env.PI_CHROME,headless:true,args:['--disable-background-networking']})
+  browser = await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true,args:['--disable-background-networking']})
   const page = await browser.newPage({viewport:{width:1620,height:1000},acceptDownloads:true})
   page.setDefaultTimeout(8000)
   const errors=[]
@@ -187,9 +210,11 @@ try {
   await page.goto(origin)
   await page.getByRole('button',{name:'管理排版模板',exact:true}).click()
   const importSample=()=>page.locator('.templates-page input[type=file]').first().setInputFiles({name:'样式验收.docx',mimeType:type,buffer:manual})
+  const extractedRules=page.getByRole('status').filter({hasText:/已提取 [1-9]\d* 项规则，调整后保存即可/u})
+  const unsavedTemplate=page.locator('.templates-page [title="有未保存的修改"]')
   await importSample()
-  await page.getByText('已填入，待保存',{exact:true}).waitFor()
-  assert.equal(await page.getByRole('button',{name:'清除此规则',exact:true}).count(),1)
+  await extractedRules.waitFor()
+  await unsavedTemplate.waitFor()
   assert.equal(await templateCount(),beforeTemplates)
   const backToLibrary = page.getByRole('button',{name:'模板库',exact:true})
   const leave = page.getByRole('dialog',{name:'返回前保存模板？',exact:true})
@@ -206,14 +231,16 @@ try {
   await backToLibrary.click()
   await continueEditing.click()
   await leave.waitFor({state:'hidden'})
-  await page.getByText('已填入，待保存',{exact:true}).waitFor()
+  await extractedRules.waitFor()
+  await unsavedTemplate.waitFor()
   await backToLibrary.click()
   await leave.getByRole('button',{name:'放弃修改',exact:true}).click()
   await page.getByRole('heading',{name:'排版模板',exact:true}).waitFor()
   assert.equal(await templateCount(),beforeTemplates)
 
   await importSample()
-  await page.getByText('已填入，待保存',{exact:true}).waitFor()
+  await extractedRules.waitFor()
+  await unsavedTemplate.waitFor()
   await backToLibrary.click()
   const saveEntered = Promise.withResolvers()
   const releaseSave = Promise.withResolvers()
@@ -247,17 +274,26 @@ try {
   const stoppedUpload=await fetch(`${origin}/api/documents?name=${stoppedName}`,{method:'POST',headers:{'content-type':type},body:stoppedSource})
   assert.equal(stoppedUpload.status,201)
   const stoppedUrl=`${origin}/api/documents/${(await stoppedUpload.json()).id}`
+  heldDocumentId = stoppedUrl.split('/').at(-1)
+  DocumentStore.prototype.apply = async function (id, revision, operations, signal) {
+    // 只在测试中等浏览器验收执行状态，再运行原来的排版和保存逻辑。
+    if (id === heldDocumentId && revision === 1 && operations.some(op => op.font?.size === 16)) {
+      await releaseFormatting.promise
+    }
+    return applyDocumentFormat.call(this, id, revision, operations, signal)
+  }
   await page.goto(origin)
   await page.locator(`.sidebar-doc-btn[title="${stoppedName}"]`).click()
   await editor.getByText('Editable after task',{exact:true}).waitFor()
-  const templateButton = page.getByRole('button',{name:'引用排版模板',exact:true})
+  const templateButton = page.getByRole('button',{name:'选择模板',exact:true})
   const composer = page.getByRole('textbox',{name:'输入排版要求',exact:true})
   const selectTemplate = async name => {
     await templateButton.click()
-    const choice = page.getByRole('dialog',{name:'选择要引用的排版模板'}).getByRole('button').filter({has:page.getByText(name,{exact:true})})
+    const choice = page.getByRole('dialog',{name:'选择排版模板'}).getByRole('button').filter({has:page.getByText(name,{exact:true})})
     await choice.press('Enter')
     await page.locator('.template-ref-name-btn').getByText(name,{exact:true}).waitFor()
     assert.equal(await templateButton.innerText(),'模板')
+    assert.ok(await page.getByRole('button',{name:'发送',exact:true}).isEnabled())
     assert.ok(!(await composer.getAttribute('placeholder')).includes(name))
   }
   await selectTemplate(firstTemplate.name)
@@ -266,9 +302,11 @@ try {
   await page.locator('.template-ref-name-btn').waitFor({state:'detached'})
   assert.equal(await page.getByRole('button',{name:'应用模板',exact:true}).count(),0)
   const exportUrl=`${stoppedUrl}/file?revision=1`
-  await page.route(`${stoppedUrl}/directory-pages?revision=1`, route => route.fulfill({
-    status:404, contentType:'application/json', body:JSON.stringify({error:'API 路径不存在'}),
-  }), {times:1})
+  let directoryRequests = 0
+  await page.route('**/directory-pages?*', route => {
+    directoryRequests++
+    return route.abort()
+  })
   const downloadEntered=Promise.withResolvers(), releaseDownload=Promise.withResolvers()
   await page.route(exportUrl,async route=>{
     const response=await route.fetch()
@@ -286,6 +324,7 @@ try {
     await select('History first')
   } finally { releaseDownload.resolve() }
   const originalDownload=await racingDownload
+  assert.equal(directoryRequests,0)
   assert.equal(originalDownload.suggestedFilename(),stoppedName)
   assert.deepEqual(await readFile(await originalDownload.path()),Buffer.from(stoppedSource))
   await page.goto(origin)
@@ -301,38 +340,59 @@ try {
   await composer.press('Shift+Enter')
   assert.equal(await composer.inputValue(),'调整首段字号并检查全文。\n')
   await composer.press('Enter')
+  try {
+    const progress = page.locator('details.agent-progress').last()
+    const row = progress.locator('li[data-kind=tool][data-state=running]').filter({hasText:'修改文档格式'})
+    await row.getByText('正在修改文档格式',{exact:true}).waitFor()
+    await row.getByText('apply_formatting',{exact:true}).waitFor()
+    assert.equal((await (await fetch(stoppedUrl)).json()).revision,1)
+    const summary = progress.locator(':scope > summary')
+    await summary.press('Enter')
+    await summary.getByText('正在修改文档格式',{exact:true}).waitFor()
+    await summary.press('Enter')
+    if (process.env.QA_AGENT_TOOL_SHOT) {
+      await progress.screenshot({path:process.env.QA_AGENT_TOOL_SHOT})
+    }
+  } finally { releaseFormatting.resolve() }
   await Promise.race([batchEntered.promise,new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error('未进入普通排版的下一轮')),8000);timer.unref()})])
   try {
     assert.equal((await (await fetch(`${stoppedUrl}/task`)).json()).active,true)
     assert.equal(await page.getByText('正在处理，可先输入下一条需求',{exact:true}).count(),0)
     assert.ok(await page.getByRole('button',{name:'暂停处理',exact:true}).isVisible())
-    const liveTrace = page.locator('details.agent-trace').filter({hasText:'正在处理文档'})
-    const indicator = liveTrace.locator(':scope > summary .activity-indicator')
-    await indicator.waitFor()
-    const dots = indicator.locator('.ring-dot')
-    assert.equal(await dots.count(),8)
-    assert.match(await dots.first().evaluate(el=>getComputedStyle(el).animationName),/^orb-ring-chase/u)
-    assert.equal(await dots.first().evaluate(el=>getComputedStyle(el).animationDuration),'1.6s')
-    await page.emulateMedia({reducedMotion:'reduce'})
-    assert.equal(await dots.first().evaluate(el=>getComputedStyle(el).animationName),'none')
-    assert.equal(await liveTrace.getAttribute('open'),'')
-    const progressText = page.locator('.agent-progress-text')
-    await progressText.filter({hasText:'已保存到工作稿（格式调整：1 项操作）'}).waitFor()
-    const traceToggle = liveTrace.locator(':scope > summary')
-    await traceToggle.click()
-    assert.equal(await liveTrace.getAttribute('open'),null)
-    assert.equal(await progressText.isVisible(),true)
-    await traceToggle.click()
-    const stages = liveTrace.getByRole('list',{name:'处理阶段',exact:true})
-    await stages.getByText('已保存修改',{exact:false}).waitFor()
-    assert.equal(await stages.getByText('读取文档',{exact:true}).count(),0)
-    const saveStep = stages.locator('summary').filter({hasText:'已保存修改'})
-    await saveStep.press('Enter')
-    await stages.getByText('格式调整：1 项操作',{exact:true}).waitFor()
-    if (process.env.PI_AGENT_PANEL_SHOT) {
-      await saveStep.evaluate(element=>element.blur())
-      await page.locator('.assistant-panel').screenshot({path:process.env.PI_AGENT_PANEL_SHOT})
-    }
+    const progress = page.locator('details.agent-progress').last()
+    await progress.waitFor()
+    assert.equal(await page.locator('details.agent-progress').count(),1)
+    assert.equal(await progress.locator('.agent-progress-track').count(),1)
+    assert.equal(await progress.getAttribute('open'),'')
+    await progress.getByRole('list',{name:'处理步骤'}).getByText('修改文档格式',{exact:true}).waitFor()
+    const rows = progress.locator('li')
+    assert.deepEqual(await rows.evaluateAll(items=>items.map(row=>row.dataset.kind)),
+      ['reasoning','tool','skill','tool','tool','tool'])
+    assert.deepEqual(await rows.evaluateAll(items=>items.map(row=>row.dataset.state)),Array(6).fill('complete'))
+    await rows.last().getByText('修改文档格式',{exact:true}).waitFor()
+    await rows.nth(2).getByText('docx-formatting',{exact:true}).waitFor()
+    await rows.nth(3).getByText(/返回 1 项 · 修订 1/).waitFor()
+    await rows.nth(4).getByText(/复用当前修订的读取结果/).waitFor()
+    const summary = progress.locator(':scope > summary')
+    await summary.press('Enter')
+    assert.equal(await progress.getAttribute('open'),null)
+    await summary.press('Enter')
+    await page.locator('.agent-narration').getByText(publicUpdate,{exact:true}).waitFor()
+    assert.equal(await page.getByText('模型说明',{exact:true}).count(),0)
+    const read = rows.nth(3).locator('.agent-tool-detail')
+    assert.equal(await read.getAttribute('open'),null)
+    assert.equal(await read.locator('pre').first().isVisible(),false)
+    await read.locator('summary').press('Enter')
+    assert.match(await read.locator('pre').first().innerText(), /"indices": \[/u)
+    assert.match(await read.locator('pre').last().innerText(), /"text": "Editable after task"/u)
+    await read.locator('summary').press('Enter')
+    const format = rows.last().locator('.agent-tool-detail')
+    await format.locator('summary').press('Enter')
+    assert.match(await format.locator('pre').last().innerText(), /"writeOutcome": "saved"/u)
+    await format.locator('summary').press('Enter')
+    assert.ok(efforts.length >= 3 && efforts.every(effort => effort === 'high'), JSON.stringify(efforts))
+    assert.equal(await page.getByRole('list',{name:'待处理事项',exact:true}).count(),0)
+    assert.doesNotMatch(await page.locator('.assistant-panel').innerText(), /PRIVATE_(?:VENDOR|INLINE)_TEST/u)
     const [batchDownload]=await Promise.all([page.waitForEvent('download'),top.getByRole('button',{name:'导出',exact:true}).click()])
     const revision2=await fetch(`${stoppedUrl}/file?revision=2`)
     assert.equal(revision2.status,200)
@@ -343,10 +403,51 @@ try {
     assert.equal((await (await fetch(`${stoppedUrl}/task`)).json()).active,true)
     assert.equal(await top.getByRole('button',{name:'已保存',exact:true}).isDisabled(),true)
   } finally { releaseBatch.resolve() }
-  await page.getByRole('button',{name:'继续处理上次未完成项',exact:true}).waitFor()
+  try {
+    const progress = page.locator('details.agent-progress').last()
+    const running = progress.locator('li[aria-current=step]')
+    await running.getByText('模型正在推理',{exact:true}).waitFor()
+    assert.doesNotMatch(await progress.innerText(), /PRIVATE_(?:VENDOR|INLINE)_TEST/u)
+    const dots = running.locator('.ring-dot')
+    assert.equal(await dots.count(),8)
+    assert.match(await dots.first().evaluate(el=>getComputedStyle(el).animationName),/^orb-ring-chase/u)
+    const darkRoot = page.locator('html')
+    const theme = await darkRoot.getAttribute('data-theme')
+    await darkRoot.evaluate(el=>el.setAttribute('data-theme','dark'))
+    if (process.env.QA_AGENT_PANEL_SHOT) {
+      await page.locator('details.agent-progress').last().screenshot({path:process.env.QA_AGENT_PANEL_SHOT})
+    }
+    await darkRoot.evaluate((el,value)=>value===null?el.removeAttribute('data-theme'):el.setAttribute('data-theme',value),theme)
+    await page.emulateMedia({reducedMotion:'reduce'})
+    assert.equal(await dots.first().evaluate(el=>getComputedStyle(el).animationName),'none')
+  } finally { releaseFinalReply.resolve() }
+  await page.getByText('部分完成 · 修改已保存',{exact:true}).waitFor()
+  assert.equal(await page.getByRole('button',{name:'继续处理上次未完成项',exact:true}).count(),0)
   assert.equal(await page.getByRole('button',{name:'保留部分结果',exact:true}).count(),0)
-  const finishedTrace = page.locator('details.agent-trace').last()
-  assert.equal(await page.locator('.agent-progress-text').count(),0)
+  await page.getByText('本次只调整了首段字号。',{exact:true}).waitFor()
+  const finishedProgress = page.locator('details.agent-progress').last()
+  await finishedProgress.waitFor()
+  const totalActivities = await finishedProgress.locator('li').count()
+  assert.ok(totalActivities >= 6)
+  assert.equal((await finishedProgress.locator('.agent-progress-count').textContent()).trim(), `${totalActivities}/${totalActivities}`)
+  assert.equal(await finishedProgress.getAttribute('open'),null)
+  assert.ok(await page.locator('.agent-narration').getByText(publicUpdate,{exact:true}).isVisible())
+  const finishedSummary = finishedProgress.locator(':scope > summary')
+  await finishedSummary.press('Enter')
+  await finishedProgress.getByRole('list',{name:'处理步骤'}).getByText('docx-formatting',{exact:true}).waitFor()
+  assert.equal(await finishedProgress.locator('li[aria-current=step]').count(),0)
+  if (process.env.QA_AGENT_PANEL_RESULT_SHOT) {
+    await page.evaluate(()=>document.activeElement?.blur())
+    const theme = await page.locator('html').getAttribute('data-theme')
+    await page.locator('html').evaluate(el=>el.setAttribute('data-theme','dark'))
+    await finishedProgress.screenshot({path:process.env.QA_AGENT_PANEL_RESULT_SHOT})
+    await page.locator('html').evaluate((el,value)=>value===null?el.removeAttribute('data-theme'):el.setAttribute('data-theme',value),theme)
+  }
+  await finishedSummary.press('Enter')
+  assert.equal(await finishedProgress.getAttribute('open'),null)
+  const actualHistory=await (await fetch(`${stoppedUrl}/chat`)).json()
+  assert.deepEqual(actualHistory.messages.filter(message=>message.role==='assistant').map(message=>message.updates),[[publicUpdate]])
+  assert.doesNotMatch(JSON.stringify(actualHistory), /PRIVATE_(?:VENDOR|INLINE)_TEST/u)
   const taskResult=(await (await fetch(`${stoppedUrl}/task`)).json()).result
   assert.equal(taskResult.state,'partial')
   assert.deepEqual(taskResult.committedRevisions.map(item=>item.revision),[2])
@@ -385,28 +486,14 @@ try {
   await page.goto(origin)
   await page.locator(`.sidebar-doc-btn[title="${stoppedName}"]`).click()
   await page.getByText('合成部分完成',{exact:true}).waitFor()
-  for (const label of ['校排完成，已保存','已暂停 · 修改已保存','未完成','部分完成 · 修改已保存']) {
+  for (const label of ['排版完成','已暂停 · 修改已保存','未完成','部分完成 · 修改已保存']) {
     assert.equal(await page.locator('.agent-end-badge').getByText(label,{exact:true}).count(),1)
   }
   assert.equal(await page.getByRole('alert').filter({hasText:'合成失败：请重试'}).count(),1)
   await page.getByRole('list',{name:'待处理事项',exact:true}).getByText('请确认正文起点',{exact:true}).waitFor()
-  const trace = page.locator('.turn-row').filter({hasText:'合成部分完成'}).locator('details.agent-trace')
-  assert.equal(await trace.getAttribute('open'),null)
-  assert.ok(await trace.evaluate(trace=>trace.nextElementSibling?.textContent.includes('合成部分完成')))
-  await trace.locator(':scope > summary').press('Enter')
-  const stages = trace.getByRole('list',{name:'处理阶段',exact:true})
-  assert.deepEqual(await stages.locator('.trace-stage').evaluateAll(rows=>rows.map(row=>row.dataset.state)),['error','complete','pending'])
-  await stages.locator('summary').filter({hasText:'处理文档'}).press('Enter')
-  await stages.getByText('有操作未完成：读取文档',{exact:true}).waitFor()
-  await stages.locator('summary').filter({hasText:'核对排版要求'}).press('Enter')
-  await stages.getByText(/标题字号：已回读确认/u).waitFor()
-  await page.emulateMedia({reducedMotion:'no-preference'})
-  const pendingRing = stages.locator('.trace-stage[data-state="pending"] .ring-dot').first()
-  assert.equal(await pendingRing.evaluate(el=>getComputedStyle(el).animationName),'none')
-  if (process.env.PI_AGENT_PANEL_RESULT_SHOT) {
-    await page.evaluate(()=>document.activeElement?.blur())
-    await trace.screenshot({path:process.env.PI_AGENT_PANEL_RESULT_SHOT})
-  }
+  assert.equal(await page.getByText('读取文档',{exact:true}).count(),0)
+  assert.equal(await page.getByText('已回读确认',{exact:true}).count(),0)
+  assert.equal(await page.locator('details.agent-progress').count(),0)
   assert.equal(await page.getByText('请确认正文起点',{exact:true}).count(),1)
   const pauseSent = Promise.withResolvers()
   await page.route(`${stoppedUrl}/chat`, async route=>{
@@ -427,7 +514,10 @@ try {
   assert.deepEqual(errors,[])
   console.log(JSON.stringify({history:2,importedSameName:true,openUntouched:true,applyExisting:true,keyboard:true,cancelUntouched:true,confirmedReferences:2,createScoped:true,exportExact:true,mobileExportExact:true,saveAndExport:true,noVersionHistory:true,noManualLayoutReview:true,templateDraftBeforeSave:true,templateSelectionAndRemoval:true,partialUnlocked:true,exportDuringFormatting:true,exportBoundAcrossSwitch:true}))
 } finally {
+  releaseFormatting.resolve()
+  DocumentStore.prototype.apply = applyDocumentFormat
   releaseBatch.resolve()
+  releaseFinalReply.resolve()
   await browser?.close()
   if (server?.listening) { server.closeAllConnections(); await new Promise(done=>server.close(done)) }
   if (model?.listening) { model.closeAllConnections(); await new Promise(done=>model.close(done)) }

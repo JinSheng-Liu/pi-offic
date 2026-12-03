@@ -74,8 +74,8 @@ function resume(pageDecision?: TemplatePageDecision) {
     <p v-if="result.templateApplication.pageConflict && !result.templateApplication.rulesVerified" class="template-result-note">
       此操作只保留页面设置，不补齐字号或目录规则，也不代表版面验收通过。
     </p>
-    <button v-else-if="!result.templateApplication.rulesVerified && (!result.templateApplication.unresolvedRequirements?.length || result.templateApplication.questions?.length || result.templateApplication.results.some(rule => rule.state === 'pending' || rule.state === 'awaitingVerification'))" class="button button-quiet button-compact"
-      type="button" :disabled="disabled" @click="resume()">继续处理未完成项</button>
+    <button v-else-if="!result.templateApplication.rulesVerified && result.templateApplication.questions?.length" class="button button-quiet button-compact"
+      type="button" :disabled="disabled" @click="resume()">应用段落确认</button>
   </section>
 </template>
 
@@ -88,11 +88,11 @@ function resume(pageDecision?: TemplatePageDecision) {
 
 .template-result {
   flex: none;
-  margin: 0 14px 8px;
+  margin: 0 var(--agent-gutter) 8px;
   padding: 10px 12px;
   border: 1px solid var(--studio-border);
-  border-radius: 12px;
-  background: var(--studio-subtle);
+  border-radius: var(--agent-radius);
+  background: var(--studio-surface);
   overflow: auto;
   max-height: min(32vh, 14rem);
   font-size: 12px;
