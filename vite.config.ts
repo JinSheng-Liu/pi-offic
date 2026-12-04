@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath, URL } from 'node:url'
 import { resolve } from 'node:path'
 import { docxEditorPlugins } from './build/docx-editor-plugins.ts'
-import { createApiMiddleware, lockDocumentWorkspace, workspaceStorageRoots } from './server/api.mjs'
+import { createApiMiddleware, lockDocumentWorkspace, workspaceStorageRoots } from '#server/api'
 
 const storagePaths = workspaceStorageRoots.map(normalizePath)
 const staticPaths = ['public', 'dist'].map(path => normalizePath(resolve(path)))

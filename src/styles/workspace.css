@@ -87,7 +87,7 @@
   transform: translateY(-4px) scale(0.97);
 }
 
-/* Menu Popover */
+/* 弹出菜单 */
 .menu-anchor {
   position: relative;
 }
@@ -129,7 +129,7 @@
   transform: translateY(-4px) scale(0.96);
 }
 
-/* Document 3-Zone Workspace: Persistent Push Outline + Isolated Editor + Resizable Right AI Panel */
+/* 文档三栏工作区：常驻大纲栏 + 独立文档编辑区 + 可拖拽右侧 AI 助手栏 */
 .doc-workspace {
   flex: 1;
   min-height: 0;
@@ -232,7 +232,7 @@
   background: var(--studio-editor-bg);
 }
 
-/* Keep the live SDK viewport mounted, but do not paint its incomplete handoff. */
+/* 保持 SDK 视口挂载状态，但隐藏其切换过程中的未完成画面 */
 .editor-frame.is-draft-handoff :is(.docx-editor__loading, .docx-editor__loading-page-status) {
   visibility: hidden;
 }
@@ -264,7 +264,7 @@
   width: 62%;
 }
 
-/* Native @docx-editor.dev/vue theme bridge */
+/* 原生 @docx-editor.dev/vue 编辑器主题桥接 */
 .editor-frame .docx-editor,
 .editor-frame .docx-editor.dark {
   --background: var(--studio-surface-hsl);
@@ -335,7 +335,7 @@
   --studio-docx-nav-shift: 0px !important;
 }
 
-/* Active AI Processing Shimmer Bar & Subtle Page Ambient Glow */
+/* AI 运行中流光进度条与页面环境微光 */
 .editor-processing-bar {
   position: absolute;
   top: 0;
@@ -365,7 +365,7 @@
   }
 }
 
-/* Right Assistant Panel */
+/* 右侧 AI 助手面板 */
 .assistant-panel {
   --agent-gutter: 14px;
   --agent-radius: 12px;
@@ -482,7 +482,7 @@
   overflow: hidden;
 }
 
-/* Composer */
+/* 底部对话输入区 */
 .agent-composer {
   padding: 12px var(--agent-gutter) var(--agent-gutter);
   border-top: 1px solid var(--studio-border);

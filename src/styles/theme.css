@@ -62,7 +62,7 @@
   --ease-ink: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-paper: cubic-bezier(0.16, 1, 0.3, 1);
 
-  /* HSL channels for @docx-editor.dev/vue native controls */
+  /* 供 @docx-editor.dev/vue 原生控件使用的 HSL 色彩通道变量 */
   --studio-surface-hsl: 0 0% 100%;
   --studio-text-hsl: 240 4% 9%;
   --studio-subtle-hsl: 240 6% 97%;

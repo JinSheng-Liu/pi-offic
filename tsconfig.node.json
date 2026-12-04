@@ -11,7 +11,11 @@
     "moduleDetection": "force",
     "noEmit": true,
     "strict": true,
-    "types": ["node"]
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": {
+      "#server/api": ["./shared/server-api.d.ts"]
+    }
   },
   "include": ["vite.config.ts"]
 }

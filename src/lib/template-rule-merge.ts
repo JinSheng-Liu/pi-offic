@@ -39,7 +39,7 @@ export function mergeExtractedRules(current: Rules, extracted: Rules): Rules {
     if (patch.paragraph?.firstLineIndent !== undefined) delete paragraph.firstLineIndentChars
     Object.assign(paragraph, patch.paragraph)
     const font = { ...base?.font, ...patch.font }
-    // A sampled primary font without a Latin override means both slots use it.
+    // 采样得到的主字体若未单独指定西文字体，则中英文字体槽位均使用该字体。
     if (patch.font?.name !== undefined && patch.font.latinName === undefined) delete font.latinName
     const preserveInlineEmphasis = patch.preserveInlineEmphasis ?? base?.preserveInlineEmphasis
     merged[role] = {

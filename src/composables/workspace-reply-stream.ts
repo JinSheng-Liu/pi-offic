@@ -1,4 +1,4 @@
-import type { ChatLine } from '../types'
+import type { AgentActivityDetail, ChatLine } from '../types'
 
 export function applyReplyTextEvent(reply: ChatLine, event: string, payload: { delta?: string }) {
   // 工具调用前的公开说明独立展示，后续答复另起一段。
@@ -16,9 +16,11 @@ type ActivityPayload = {
   id?: string
   index?: number
   name?: string
+  category?: 'read' | 'plan' | 'write' | 'verify'
   label?: string
   state?: string
   summary?: string
+  details?: AgentActivityDetail[]
   input?: string
   output?: string
 }
@@ -30,7 +32,13 @@ export function applyAgentActivity(
   if (event === 'reasoning_status') {
     const activity = activities.find(item => item.kind === 'reasoning' && item.contentIndex === payload.index && item.state === 'running')
     if (payload.state === 'running' && !activity) {
-      activities.push({ id: 'reasoning-' + activities.length, kind: 'reasoning', contentIndex: payload.index, label: '模型推理', state: 'running' })
+      activities.push({
+        id: 'reasoning-' + activities.length,
+        kind: 'reasoning',
+        contentIndex: payload.index,
+        label: '分析排版方案',
+        state: 'running',
+      })
     }
     if (payload.state === 'complete' && activity) activity.state = 'complete'
     return
@@ -44,10 +52,23 @@ export function applyAgentActivity(
 
   if (activity) {
     activity.state = state
+    if (payload.label) activity.label = payload.label
+    if (payload.category) activity.category = payload.category
     if (payload.summary) activity.detail = payload.summary
+    if (Array.isArray(payload.details) && payload.details.length) activity.details = payload.details
     if (payload.output) activity.output = payload.output
   } else {
-    activities.push({ id, kind: 'tool', label: payload.label || payload.name, tag: payload.name, detail: payload.summary, state,
-      input: payload.input, output: payload.output })
+    activities.push({
+      id,
+      kind: 'tool',
+      category: payload.category,
+      label: payload.label || payload.name,
+      tag: payload.name,
+      detail: payload.summary,
+      details: Array.isArray(payload.details) && payload.details.length ? payload.details : undefined,
+      state,
+      input: payload.input,
+      output: payload.output,
+    })
   }
 }

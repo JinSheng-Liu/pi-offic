@@ -1,0 +1,1035 @@
+{
+  "schema_version": 1,
+  "repository": {
+    "revision": null,
+    "baseRevision": "64b9e5492256758c17f9690431462e3344d72c8c",
+    "sourceKind": "working-tree",
+    "root": ".",
+    "url": "https://github.com/JinSheng-Liu/pi-offic.git",
+    "language": "ts",
+    "adapter": "typescript@5.9.3",
+    "adapterRevision": 30,
+    "snapshotId": "ad39f6d32ec676b736628319f3412e85c53e9f77e83c17aabc0bae3e0a9598bc"
+  },
+  "grouping": {
+    "depth": 2,
+    "packageBoundaries": true,
+    "groups": []
+  },
+  "excluded": {
+    "roles": [
+      "generated",
+      "test"
+    ],
+    "files": 841
+  },
+  "modules": [
+    {
+      "id": "scripts",
+      "label": "scripts",
+      "path": "scripts",
+      "files": 6,
+      "loc": 1110,
+      "fanIn": 0,
+      "fanOut": 2,
+      "instability": 1,
+      "entry": [
+        "scripts/check-candidate-preview.ts",
+        "scripts/check-docx-engine.ts",
+        "scripts/check-home-sample.ts"
+      ]
+    },
+    {
+      "id": "server",
+      "label": "server",
+      "path": "server",
+      "files": 18,
+      "loc": 2447,
+      "fanIn": 4,
+      "fanOut": 4,
+      "instability": 0.5,
+      "entry": [
+        "server/engine.ts",
+        "server/task-lifecycle.ts",
+        "server/layout-templates.ts"
+      ]
+    },
+    {
+      "id": "server-document",
+      "label": "server/document",
+      "path": "server/document",
+      "files": 88,
+      "loc": 12475,
+      "fanIn": 4,
+      "fanOut": 2,
+      "instability": 0.333,
+      "entry": [
+        "server/document/package.ts",
+        "server/document/tasks/task-intent.ts",
+        "server/document/templates/layout-template.ts"
+      ]
+    },
+    {
+      "id": "server-http",
+      "label": "server/http",
+      "path": "server/http",
+      "files": 12,
+      "loc": 2759,
+      "fanIn": 1,
+      "fanOut": 4,
+      "instability": 0.8,
+      "entry": [
+        "server/http/workspace.ts",
+        "server/http/chat-audit.ts",
+        "server/http/chat-direct-paths.ts"
+      ]
+    },
+    {
+      "id": "server-pi",
+      "label": "server/pi",
+      "path": "server/pi",
+      "files": 37,
+      "loc": 4447,
+      "fanIn": 2,
+      "fanOut": 3,
+      "instability": 0.6,
+      "entry": [
+        "server/pi/pi.types.ts",
+        "server/pi/index.ts",
+        "server/pi/guards/scope.guard.ts"
+      ]
+    },
+    {
+      "id": "shared",
+      "label": "shared",
+      "path": "shared",
+      "files": 10,
+      "loc": 406,
+      "fanIn": 7,
+      "fanOut": 0,
+      "instability": 0,
+      "entry": [
+        "shared/layout-template-ranges.ts",
+        "shared/ooxml-format-properties.ts",
+        "shared/studio-contract.types.ts"
+      ]
+    },
+    {
+      "id": "src",
+      "label": "src",
+      "path": "src",
+      "files": 4,
+      "loc": 265,
+      "fanIn": 2,
+      "fanOut": 1,
+      "instability": 0.333,
+      "entry": [
+        "src/layoutTemplates.ts",
+        "src/types.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "id": "src-composables",
+      "label": "src/composables",
+      "path": "src/composables",
+      "files": 5,
+      "loc": 1612,
+      "fanIn": 0,
+      "fanOut": 3,
+      "instability": 1,
+      "entry": [
+        "src/composables/useStudioWorkspace.ts",
+        "src/composables/useWorkspaceRequests.ts",
+        "src/composables/workspace-document-io.ts"
+      ]
+    },
+    {
+      "id": "src-lib",
+      "label": "src/lib",
+      "path": "src/lib",
+      "files": 14,
+      "loc": 1759,
+      "fanIn": 1,
+      "fanOut": 2,
+      "instability": 0.667,
+      "entry": [
+        "src/lib/api.ts",
+        "src/lib/document-style-catalog.ts",
+        "src/lib/draft-reading-position.ts"
+      ]
+    },
+    {
+      "id": "vite-config",
+      "label": "vite.config.ts",
+      "path": "",
+      "files": 1,
+      "loc": 42,
+      "fanIn": 0,
+      "fanOut": 0,
+      "instability": null,
+      "entry": [
+        "vite.config.ts"
+      ]
+    }
+  ],
+  "fileModules": {
+    "scripts/check-candidate-preview.ts": "scripts",
+    "scripts/check-docx-engine.ts": "scripts",
+    "scripts/check-home-sample.ts": "scripts",
+    "scripts/check-pi-source.ts": "scripts",
+    "scripts/check-style-gallery.ts": "scripts",
+    "scripts/deep-audit.ts": "scripts",
+    "server/api.ts": "server",
+    "server/atomic-replace.ts": "server",
+    "server/chat-request.ts": "server",
+    "server/document/batch-compute.ts": "server-document",
+    "server/document/directory/linked-toc-pages.ts": "server-document",
+    "server/document/directory/list-markers.ts": "server-document",
+    "server/document/directory/native-numbering.ts": "server-document",
+    "server/document/directory/native-toc.ts": "server-document",
+    "server/document/directory/numbering-audit.ts": "server-document",
+    "server/document/directory/numbering-operations.ts": "server-document",
+    "server/document/directory/toc-cache.ts": "server-document",
+    "server/document/directory/toc-layout.ts": "server-document",
+    "server/document/document-jobs.ts": "server-document",
+    "server/document/document-worker.ts": "server-document",
+    "server/document/format.ts": "server-document",
+    "server/document/front-matter/cover-layout.ts": "server-document",
+    "server/document/front-matter/coverage.ts": "server-document",
+    "server/document/front-matter/front-matter-audit.ts": "server-document",
+    "server/document/front-matter/front-matter-roles.ts": "server-document",
+    "server/document/front-matter/inline-abstracts.ts": "server-document",
+    "server/document/front-matter/reference-cover.ts": "server-document",
+    "server/document/front-matter/sample-front-matter.ts": "server-document",
+    "server/document/inspection-cache.ts": "server-document",
+    "server/document/objects/caption-label.ts": "server-document",
+    "server/document/objects/caption-list-pages.ts": "server-document",
+    "server/document/objects/convert-captions.ts": "server-document",
+    "server/document/objects/display-math-renderer.ts": "server-document",
+    "server/document/objects/display-math.ts": "server-document",
+    "server/document/objects/grouped-figure-flow.ts": "server-document",
+    "server/document/objects/layout-risks.ts": "server-document",
+    "server/document/objects/native-matrix.ts": "server-document",
+    "server/document/objects/note-format.ts": "server-document",
+    "server/document/objects/object-flow.ts": "server-document",
+    "server/document/objects/ooxml-captions.ts": "server-document",
+    "server/document/objects/picture-caption-flow.ts": "server-document",
+    "server/document/objects/swap-picture-media.ts": "server-document",
+    "server/document/objects/template-legacy-flow.ts": "server-document",
+    "server/document/ooxml-format.ts": "server-document",
+    "server/document/ooxml-reader.ts": "server-document",
+    "server/document/package.ts": "server-document",
+    "server/document/preview.ts": "server-document",
+    "server/document/quality-report.ts": "server-document",
+    "server/document/rules.ts": "server-document",
+    "server/document/sections/footer-fields.ts": "server-document",
+    "server/document/sections/footer-page-numbers.ts": "server-document",
+    "server/document/sections/header-footer.ts": "server-document",
+    "server/document/sections/nodes.ts": "server-document",
+    "server/document/sections/ooxml-sections.ts": "server-document",
+    "server/document/sections/sample-footer.ts": "server-document",
+    "server/document/sections/section-columns.ts": "server-document",
+    "server/document/sections/section-page-numbers.ts": "server-document",
+    "server/document/sections/section-split.ts": "server-document",
+    "server/document/structure-operations.ts": "server-document",
+    "server/document/structure-read.ts": "server-document",
+    "server/document/structure.ts": "server-document",
+    "server/document/styles/character-style.ts": "server-document",
+    "server/document/styles/named-style.ts": "server-document",
+    "server/document/styles/paragraph-role.ts": "server-document",
+    "server/document/styles/text-range-format.ts": "server-document",
+    "server/document/styles/update-style.ts": "server-document",
+    "server/document/tables/inspection.ts": "server-document",
+    "server/document/tables/native-table-borders.ts": "server-document",
+    "server/document/tables/table-layout.ts": "server-document",
+    "server/document/tables/table-recommendation.ts": "server-document",
+    "server/document/tables/table-width.ts": "server-document",
+    "server/document/tables/tabular-targets.ts": "server-document",
+    "server/document/tables/text-conversion.ts": "server-document",
+    "server/document/tasks/format-checklist.ts": "server-document",
+    "server/document/tasks/format-plan.ts": "server-document",
+    "server/document/tasks/full-format-batch.ts": "server-document",
+    "server/document/tasks/full-format.ts": "server-document",
+    "server/document/tasks/paragraph-scope.ts": "server-document",
+    "server/document/tasks/plan-audit.ts": "server-document",
+    "server/document/tasks/structural-audit.ts": "server-document",
+    "server/document/tasks/task-intent.ts": "server-document",
+    "server/document/templates/extract-structure-rules.ts": "server-document",
+    "server/document/templates/extract-text-rules.ts": "server-document",
+    "server/document/templates/layout-template-roles.ts": "server-document",
+    "server/document/templates/layout-template-structure.ts": "server-document",
+    "server/document/templates/layout-template.ts": "server-document",
+    "server/document/templates/sample-template.ts": "server-document",
+    "server/document/templates/specification/template-spec-model.ts": "server-document",
+    "server/document/templates/specification/template-spec-parser.ts": "server-document",
+    "server/document/templates/specification/template-spec-source.ts": "server-document",
+    "server/document/templates/specification/template-specification.ts": "server-document",
+    "server/document/templates/template-extract.ts": "server-document",
+    "server/document/templates/template-pagination-flow.ts": "server-document",
+    "server/document/templates/template-verification.ts": "server-document",
+    "server/document/word-parts.ts": "server-document",
+    "server/document/workflow.ts": "server-document",
+    "server/document/working-file.ts": "server-document",
+    "server/engine.ts": "server",
+    "server/full-format-task.ts": "server",
+    "server/http/chat-audit.ts": "server-http",
+    "server/http/chat-direct-paths.ts": "server-http",
+    "server/http/chat-directory-layout.ts": "server-http",
+    "server/http/chat-events.ts": "server-http",
+    "server/http/chat-runner.ts": "server-http",
+    "server/http/chat-scope.ts": "server-http",
+    "server/http/http-utils.ts": "server-http",
+    "server/http/routes-chat-history.ts": "server-http",
+    "server/http/routes-documents.ts": "server-http",
+    "server/http/routes-prompts.ts": "server-http",
+    "server/http/routes-templates.ts": "server-http",
+    "server/http/workspace.ts": "server-http",
+    "server/index.ts": "server",
+    "server/layout-templates.ts": "server",
+    "server/model-transport.ts": "server",
+    "server/pi/context-budget.ts": "server-pi",
+    "server/pi/extensions/docx-context.ext.ts": "server-pi",
+    "server/pi/extensions/docx-guard.ext.ts": "server-pi",
+    "server/pi/extensions/docx-telemetry.ext.ts": "server-pi",
+    "server/pi/extensions/docx-tools.ext.ts": "server-pi",
+    "server/pi/guards/loop-stall.guard.ts": "server-pi",
+    "server/pi/guards/ordinary-operations.ts": "server-pi",
+    "server/pi/guards/page-number.guard.ts": "server-pi",
+    "server/pi/guards/preserved-structure.guard.ts": "server-pi",
+    "server/pi/guards/scope.guard.ts": "server-pi",
+    "server/pi/guards/structure-permission.guard.ts": "server-pi",
+    "server/pi/index.ts": "server-pi",
+    "server/pi/inspection-projector.ts": "server-pi",
+    "server/pi/pi.types.ts": "server-pi",
+    "server/pi/prompt-loader.ts": "server-pi",
+    "server/pi/result-pager.ts": "server-pi",
+    "server/pi/session-factory.ts": "server-pi",
+    "server/pi/session-pool.ts": "server-pi",
+    "server/pi/sse-bridge.ts": "server-pi",
+    "server/pi/task-guidance.ts": "server-pi",
+    "server/pi/task-read-cache.ts": "server-pi",
+    "server/pi/tool-activation.ts": "server-pi",
+    "server/pi/tool-preview.ts": "server-pi",
+    "server/pi/tools/apply-template.tool.ts": "server-pi",
+    "server/pi/tools/format-content.tool.ts": "server-pi",
+    "server/pi/tools/format-structure.tool.ts": "server-pi",
+    "server/pi/tools/manage-checklist.tool.ts": "server-pi",
+    "server/pi/tools/operation-resolver.ts": "server-pi",
+    "server/pi/tools/read-context.tool.ts": "server-pi",
+    "server/pi/tools/read-document.tool.ts": "server-pi",
+    "server/pi/tools/schemas/font.schema.ts": "server-pi",
+    "server/pi/tools/schemas/paragraph.schema.ts": "server-pi",
+    "server/pi/tools/schemas/section.schema.ts": "server-pi",
+    "server/pi/tools/schemas/table.schema.ts": "server-pi",
+    "server/pi/tools/structure-helpers.ts": "server-pi",
+    "server/pi/tools/tool-result.ts": "server-pi",
+    "server/pi/tools/verify-document.tool.ts": "server-pi",
+    "server/public-reply-text.ts": "server",
+    "server/sample-retention.ts": "server",
+    "server/store.ts": "server",
+    "server/tabular-task.ts": "server",
+    "server/task-checklist.ts": "server",
+    "server/task-coordinator.ts": "server",
+    "server/task-lifecycle.ts": "server",
+    "server/task-result.ts": "server",
+    "server/template-validator.ts": "server",
+    "server/workspace-lock.ts": "server",
+    "shared/blank-document.d.mts": "shared",
+    "shared/blank-document.ts": "shared",
+    "shared/chat-user-message.ts": "shared",
+    "shared/chinese-numbering.ts": "shared",
+    "shared/layout-template-ranges.ts": "shared",
+    "shared/ooxml-format-properties.ts": "shared",
+    "shared/studio-contract.types.ts": "shared",
+    "shared/style-gallery.d.mts": "shared",
+    "shared/style-gallery.ts": "shared",
+    "shared/toc-heading-labels.ts": "shared",
+    "src/composables/useStudioWorkspace.ts": "src-composables",
+    "src/composables/useWorkspaceRequests.ts": "src-composables",
+    "src/composables/workspace-document-io.ts": "src-composables",
+    "src/composables/workspace-reply-stream.ts": "src-composables",
+    "src/composables/workspace-viewport.ts": "src-composables",
+    "src/layoutTemplates.ts": "src",
+    "src/lib/api.ts": "src-lib",
+    "src/lib/document-style-catalog.ts": "src-lib",
+    "src/lib/docx-first-page-worker.ts": "src-lib",
+    "src/lib/docx-first-page.ts": "src-lib",
+    "src/lib/draft-reading-position.ts": "src-lib",
+    "src/lib/editor-events.ts": "src-lib",
+    "src/lib/editor-interaction.ts": "src-lib",
+    "src/lib/native-directory-layout.ts": "src-lib",
+    "src/lib/native-equation-array.ts": "src-lib",
+    "src/lib/native-linear-equation.ts": "src-lib",
+    "src/lib/prepare-first-page-preview.ts": "src-lib",
+    "src/lib/template-editor-rules.ts": "src-lib",
+    "src/lib/template-presets.ts": "src-lib",
+    "src/lib/template-rule-merge.ts": "src-lib",
+    "src/main.ts": "src",
+    "src/outline.ts": "src",
+    "src/types.ts": "src",
+    "vite.config.ts": "vite-config"
+  },
+  "edges": [
+    {
+      "from": "scripts",
+      "to": "server",
+      "weight": 10,
+      "kinds": {
+        "dynamic": 4,
+        "eager": 6,
+        "static": 6
+      },
+      "evidence": [
+        {
+          "file": "scripts/check-candidate-preview.ts",
+          "line": 7,
+          "to": "server/engine.ts"
+        },
+        {
+          "file": "scripts/check-candidate-preview.ts",
+          "line": 24,
+          "to": "server/api.ts",
+          "deferred": true
+        },
+        {
+          "file": "scripts/check-docx-engine.ts",
+          "line": 6,
+          "to": "server/engine.ts"
+        },
+        {
+          "file": "scripts/check-home-sample.ts",
+          "line": 35,
+          "to": "server/api.ts",
+          "deferred": true
+        },
+        {
+          "file": "scripts/check-style-gallery.ts",
+          "line": 10,
+          "to": "server/engine.ts"
+        }
+      ]
+    },
+    {
+      "from": "scripts",
+      "to": "server-document",
+      "weight": 6,
+      "kinds": {
+        "eager": 6,
+        "static": 6
+      },
+      "evidence": [
+        {
+          "file": "scripts/check-candidate-preview.ts",
+          "line": 8,
+          "to": "server/document/directory/native-toc.ts"
+        },
+        {
+          "file": "scripts/check-home-sample.ts",
+          "line": 9,
+          "to": "server/document/ooxml-reader.ts"
+        },
+        {
+          "file": "scripts/check-home-sample.ts",
+          "line": 10,
+          "to": "server/document/package.ts"
+        },
+        {
+          "file": "scripts/check-home-sample.ts",
+          "line": 12,
+          "to": "server/document/directory/linked-toc-pages.ts"
+        },
+        {
+          "file": "scripts/check-style-gallery.ts",
+          "line": 11,
+          "to": "server/document/ooxml-reader.ts"
+        }
+      ]
+    },
+    {
+      "from": "server",
+      "to": "server-document",
+      "weight": 30,
+      "kinds": {
+        "eager": 30,
+        "export": 6,
+        "static": 24
+      },
+      "evidence": [
+        {
+          "file": "server/chat-request.ts",
+          "line": 1,
+          "to": "server/document/package.ts"
+        },
+        {
+          "file": "server/chat-request.ts",
+          "line": 2,
+          "to": "server/document/tasks/task-intent.ts"
+        },
+        {
+          "file": "server/chat-request.ts",
+          "line": 3,
+          "to": "server/document/templates/layout-template.ts"
+        },
+        {
+          "file": "server/chat-request.ts",
+          "line": 4,
+          "to": "server/document/templates/sample-template.ts"
+        },
+        {
+          "file": "server/engine.ts",
+          "line": 2,
+          "to": "server/document/package.ts"
+        }
+      ]
+    },
+    {
+      "from": "server",
+      "to": "server-http",
+      "weight": 1,
+      "kinds": {
+        "eager": 1,
+        "static": 1
+      },
+      "evidence": [
+        {
+          "file": "server/api.ts",
+          "line": 1,
+          "to": "server/http/workspace.ts"
+        }
+      ]
+    },
+    {
+      "from": "server",
+      "to": "server-pi",
+      "weight": 1,
+      "kinds": {
+        "eager": 1,
+        "static": 1
+      },
+      "evidence": [
+        {
+          "file": "server/tabular-task.ts",
+          "line": 2,
+          "to": "server/pi/guards/scope.guard.ts"
+        }
+      ]
+    },
+    {
+      "from": "server",
+      "to": "shared",
+      "weight": 1,
+      "kinds": {
+        "eager": 1,
+        "static": 1
+      },
+      "evidence": [
+        {
+          "file": "server/template-validator.ts",
+          "line": 1,
+          "to": "shared/layout-template-ranges.ts"
+        }
+      ]
+    },
+    {
+      "from": "server-document",
+      "to": "server",
+      "weight": 5,
+      "kinds": {
+        "eager": 5,
+        "static": 5
+      },
+      "evidence": [
+        {
+          "file": "server/document/templates/sample-template.ts",
+          "line": 1,
+          "to": "server/layout-templates.ts"
+        },
+        {
+          "file": "server/document/templates/sample-template.ts",
+          "line": 5,
+          "to": "server/task-checklist.ts"
+        },
+        {
+          "file": "server/document/templates/specification/template-specification.ts",
+          "line": 2,
+          "to": "server/layout-templates.ts"
+        },
+        {
+          "file": "server/document/templates/template-extract.ts",
+          "line": 2,
+          "to": "server/layout-templates.ts"
+        },
+        {
+          "file": "server/document/working-file.ts",
+          "line": 3,
+          "to": "server/atomic-replace.ts"
+        }
+      ]
+    },
+    {
+      "from": "server-document",
+      "to": "shared",
+      "weight": 21,
+      "kinds": {
+        "eager": 21,
+        "export": 2,
+        "static": 19
+      },
+      "evidence": [
+        {
+          "file": "server/document/directory/list-markers.ts",
+          "line": 1,
+          "to": "shared/chinese-numbering.ts"
+        },
+        {
+          "file": "server/document/directory/native-toc.ts",
+          "line": 4,
+          "to": "shared/toc-heading-labels.ts"
+        },
+        {
+          "file": "server/document/package.ts",
+          "line": 149,
+          "to": "shared/blank-document.ts"
+        },
+        {
+          "file": "server/document/package.ts",
+          "line": 150,
+          "to": "shared/blank-document.ts"
+        },
+        {
+          "file": "server/document/rules.ts",
+          "line": 1,
+          "to": "shared/ooxml-format-properties.ts"
+        }
+      ]
+    },
+    {
+      "from": "server-http",
+      "to": "server",
+      "weight": 28,
+      "kinds": {
+        "eager": 28,
+        "static": 28
+      },
+      "evidence": [
+        {
+          "file": "server/http/chat-direct-paths.ts",
+          "line": 4,
+          "to": "server/task-lifecycle.ts"
+        },
+        {
+          "file": "server/http/chat-directory-layout.ts",
+          "line": 3,
+          "to": "server/engine.ts"
+        },
+        {
+          "file": "server/http/chat-directory-layout.ts",
+          "line": 6,
+          "to": "server/task-lifecycle.ts"
+        },
+        {
+          "file": "server/http/chat-events.ts",
+          "line": 9,
+          "to": "server/public-reply-text.ts"
+        },
+        {
+          "file": "server/http/chat-runner.ts",
+          "line": 4,
+          "to": "server/chat-request.ts"
+        }
+      ]
+    },
+    {
+      "from": "server-http",
+      "to": "server-document",
+      "weight": 25,
+      "kinds": {
+        "eager": 25,
+        "static": 25
+      },
+      "evidence": [
+        {
+          "file": "server/http/chat-audit.ts",
+          "line": 1,
+          "to": "server/document/directory/toc-cache.ts"
+        },
+        {
+          "file": "server/http/chat-audit.ts",
+          "line": 2,
+          "to": "server/document/front-matter/front-matter-audit.ts"
+        },
+        {
+          "file": "server/http/chat-audit.ts",
+          "line": 3,
+          "to": "server/document/package.ts"
+        },
+        {
+          "file": "server/http/chat-audit.ts",
+          "line": 4,
+          "to": "server/document/tasks/plan-audit.ts"
+        },
+        {
+          "file": "server/http/chat-audit.ts",
+          "line": 5,
+          "to": "server/document/tasks/structural-audit.ts"
+        }
+      ]
+    },
+    {
+      "from": "server-http",
+      "to": "server-pi",
+      "weight": 10,
+      "kinds": {
+        "eager": 4,
+        "static": 10,
+        "typeOnly": 6
+      },
+      "evidence": [
+        {
+          "file": "server/http/chat-events.ts",
+          "line": 2,
+          "to": "server/pi/tool-preview.ts"
+        },
+        {
+          "file": "server/http/chat-runner.ts",
+          "line": 11,
+          "to": "server/pi/index.ts"
+        },
+        {
+          "file": "server/http/chat-runner.ts",
+          "line": 22,
+          "to": "server/pi/pi.types.ts",
+          "typeOnly": true
+        },
+        {
+          "file": "server/http/http-utils.ts",
+          "line": 7,
+          "to": "server/pi/pi.types.ts",
+          "typeOnly": true
+        },
+        {
+          "file": "server/http/routes-chat-history.ts",
+          "line": 3,
+          "to": "server/pi/pi.types.ts",
+          "typeOnly": true
+        }
+      ]
+    },
+    {
+      "from": "server-http",
+      "to": "shared",
+      "weight": 2,
+      "kinds": {
+        "eager": 1,
+        "static": 2,
+        "typeOnly": 1
+      },
+      "evidence": [
+        {
+          "file": "server/http/chat-runner.ts",
+          "line": 3,
+          "to": "shared/studio-contract.types.ts",
+          "typeOnly": true
+        },
+        {
+          "file": "server/http/routes-chat-history.ts",
+          "line": 1,
+          "to": "shared/chat-user-message.ts"
+        }
+      ]
+    },
+    {
+      "from": "server-pi",
+      "to": "server",
+      "weight": 14,
+      "kinds": {
+        "eager": 14,
+        "static": 14
+      },
+      "evidence": [
+        {
+          "file": "server/pi/extensions/docx-context.ext.ts",
+          "line": 2,
+          "to": "server/task-coordinator.ts"
+        },
+        {
+          "file": "server/pi/guards/scope.guard.ts",
+          "line": 12,
+          "to": "server/task-lifecycle.ts"
+        },
+        {
+          "file": "server/pi/session-factory.ts",
+          "line": 15,
+          "to": "server/model-transport.ts"
+        },
+        {
+          "file": "server/pi/session-pool.ts",
+          "line": 4,
+          "to": "server/engine.ts"
+        },
+        {
+          "file": "server/pi/tools/apply-template.tool.ts",
+          "line": 7,
+          "to": "server/engine.ts"
+        }
+      ]
+    },
+    {
+      "from": "server-pi",
+      "to": "server-document",
+      "weight": 39,
+      "kinds": {
+        "eager": 39,
+        "static": 39
+      },
+      "evidence": [
+        {
+          "file": "server/pi/extensions/docx-guard.ext.ts",
+          "line": 2,
+          "to": "server/document/package.ts"
+        },
+        {
+          "file": "server/pi/guards/ordinary-operations.ts",
+          "line": 1,
+          "to": "server/document/tasks/structural-audit.ts"
+        },
+        {
+          "file": "server/pi/guards/ordinary-operations.ts",
+          "line": 2,
+          "to": "server/document/tasks/task-intent.ts"
+        },
+        {
+          "file": "server/pi/guards/page-number.guard.ts",
+          "line": 1,
+          "to": "server/document/package.ts"
+        },
+        {
+          "file": "server/pi/guards/preserved-structure.guard.ts",
+          "line": 1,
+          "to": "server/document/package.ts"
+        }
+      ]
+    },
+    {
+      "from": "server-pi",
+      "to": "shared",
+      "weight": 5,
+      "kinds": {
+        "eager": 1,
+        "static": 5,
+        "typeOnly": 4
+      },
+      "evidence": [
+        {
+          "file": "server/pi/pi.types.ts",
+          "line": 3,
+          "to": "shared/studio-contract.types.ts",
+          "typeOnly": true
+        },
+        {
+          "file": "server/pi/prompt-loader.ts",
+          "line": 5,
+          "to": "shared/studio-contract.types.ts",
+          "typeOnly": true
+        },
+        {
+          "file": "server/pi/task-guidance.ts",
+          "line": 1,
+          "to": "shared/studio-contract.types.ts",
+          "typeOnly": true
+        },
+        {
+          "file": "server/pi/tool-activation.ts",
+          "line": 1,
+          "to": "shared/studio-contract.types.ts",
+          "typeOnly": true
+        },
+        {
+          "file": "server/pi/tools/apply-template.tool.ts",
+          "line": 3,
+          "to": "shared/layout-template-ranges.ts"
+        }
+      ]
+    },
+    {
+      "from": "src",
+      "to": "shared",
+      "weight": 3,
+      "kinds": {
+        "eager": 1,
+        "export": 2,
+        "static": 1,
+        "typeOnly": 2
+      },
+      "evidence": [
+        {
+          "file": "src/layoutTemplates.ts",
+          "line": 1,
+          "to": "shared/layout-template-ranges.ts",
+          "typeOnly": true
+        },
+        {
+          "file": "src/layoutTemplates.ts",
+          "line": 3,
+          "to": "shared/layout-template-ranges.ts"
+        },
+        {
+          "file": "src/layoutTemplates.ts",
+          "line": 4,
+          "to": "shared/layout-template-ranges.ts",
+          "typeOnly": true
+        }
+      ]
+    },
+    {
+      "from": "src-composables",
+      "to": "shared",
+      "weight": 1,
+      "kinds": {
+        "eager": 1,
+        "static": 1
+      },
+      "evidence": [
+        {
+          "file": "src/composables/useStudioWorkspace.ts",
+          "line": 7,
+          "to": "shared/blank-document.ts"
+        }
+      ]
+    },
+    {
+      "from": "src-composables",
+      "to": "src",
+      "weight": 4,
+      "kinds": {
+        "eager": 0,
+        "static": 4,
+        "typeOnly": 4
+      },
+      "evidence": [
+        {
+          "file": "src/composables/useStudioWorkspace.ts",
+          "line": 8,
+          "to": "src/types.ts",
+          "typeOnly": true
+        },
+        {
+          "file": "src/composables/useStudioWorkspace.ts",
+          "line": 13,
+          "to": "src/layoutTemplates.ts",
+          "typeOnly": true
+        },
+        {
+          "file": "src/composables/workspace-document-io.ts",
+          "line": 6,
+          "to": "src/types.ts",
+          "typeOnly": true
+        },
+        {
+          "file": "src/composables/workspace-reply-stream.ts",
+          "line": 1,
+          "to": "src/types.ts",
+          "typeOnly": true
+        }
+      ]
+    },
+    {
+      "from": "src-composables",
+      "to": "src-lib",
+      "weight": 7,
+      "kinds": {
+        "eager": 7,
+        "static": 7
+      },
+      "evidence": [
+        {
+          "file": "src/composables/useStudioWorkspace.ts",
+          "line": 9,
+          "to": "src/lib/api.ts"
+        },
+        {
+          "file": "src/composables/useStudioWorkspace.ts",
+          "line": 11,
+          "to": "src/lib/editor-events.ts"
+        },
+        {
+          "file": "src/composables/useStudioWorkspace.ts",
+          "line": 12,
+          "to": "src/lib/document-style-catalog.ts"
+        },
+        {
+          "file": "src/composables/useWorkspaceRequests.ts",
+          "line": 2,
+          "to": "src/lib/api.ts"
+        },
+        {
+          "file": "src/composables/workspace-document-io.ts",
+          "line": 8,
+          "to": "src/lib/native-directory-layout.ts"
+        }
+      ]
+    },
+    {
+      "from": "src-lib",
+      "to": "shared",
+      "weight": 1,
+      "kinds": {
+        "eager": 1,
+        "static": 1
+      },
+      "evidence": [
+        {
+          "file": "src/lib/document-style-catalog.ts",
+          "line": 2,
+          "to": "shared/style-gallery.ts"
+        }
+      ]
+    },
+    {
+      "from": "src-lib",
+      "to": "src",
+      "weight": 5,
+      "kinds": {
+        "eager": 3,
+        "static": 5,
+        "typeOnly": 2
+      },
+      "evidence": [
+        {
+          "file": "src/lib/template-editor-rules.ts",
+          "line": 1,
+          "to": "src/layoutTemplates.ts"
+        },
+        {
+          "file": "src/lib/template-editor-rules.ts",
+          "line": 2,
+          "to": "src/layoutTemplates.ts",
+          "typeOnly": true
+        },
+        {
+          "file": "src/lib/template-presets.ts",
+          "line": 1,
+          "to": "src/layoutTemplates.ts",
+          "typeOnly": true
+        },
+        {
+          "file": "src/lib/template-presets.ts",
+          "line": 2,
+          "to": "src/layoutTemplates.ts"
+        },
+        {
+          "file": "src/lib/template-rule-merge.ts",
+          "line": 1,
+          "to": "src/layoutTemplates.ts"
+        }
+      ]
+    }
+  ],
+  "unresolved": {
+    "external": 1188,
+    "outside": 0,
+    "unknown": 56,
+    "opaque": 12
+  }
+}

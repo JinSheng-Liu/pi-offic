@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "mode": "standalone",
+  "ir": null,
+  "map": null,
+  "run": {
+    "locale": "zh-CN",
+    "openAnalysis": true,
+    "resume": {
+      "command": "node C:\\Users\\Administrator\\.agents\\skills\\archify\\bin\\archify.mjs start D:\\xiangmu\\Pi_DOCX_Studio --out D:\\xiangmu\\Pi_DOCX_Studio\\.archify\\code-analysis-pi-docx-studio-20261204-152100 --locale zh-CN --language ts --baseline D:\\xiangmu\\Pi_DOCX_Studio\\.archify\\code-analysis-pi-docx-studio-20261204-152100\\baseline.json --quality standard",
+      "shell": "cmd.exe"
+    },
+    "suppressed": [],
+    "exclude": [
+      "**/node_modules/**",
+      "**/dist/**",
+      "**/build/**",
+      "**/target/**/*.java",
+      "**/coverage/**",
+      "**/*.d.ts",
+      "**/venv/**",
+      "**/venv-*/**",
+      "**/.venv/**",
+      "**/site-packages/**",
+      "**/__pycache__/**",
+      "**/.pytest_cache/**",
+      "**/.git/**",
+      "**/_archive/**"
+    ],
+    "otherLanguages": [
+      {
+        "adapter": "rust",
+        "files": 16
+      },
+      {
+        "adapter": "c",
+        "files": 2
+      }
+    ],
+    "boundaries": null
+  }
+}

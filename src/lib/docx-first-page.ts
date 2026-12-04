@@ -33,7 +33,7 @@ function scanTopLevelElements(inner: string): BodyChild[] {
       continue
     }
 
-    // CDATA <![CDATA[ ... ]]>
+    // 解析 CDATA 区块 <![CDATA[ ... ]]>
     if (inner.startsWith('<![CDATA[', lt)) {
       const end = inner.indexOf(']]>', lt + 9)
       i = end === -1 ? len : end + 3

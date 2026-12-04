@@ -1,0 +1,104 @@
+{
+  "version": 2,
+  "documentType": "official-document",
+  "label": "党政机关公文（GB/T 9704-2012）",
+  "regions": [
+    "版头",
+    "文号",
+    "标题",
+    "主送机关",
+    "正文",
+    "附件说明",
+    "落款",
+    "版记"
+  ],
+  "preserve": [
+    "保留红头版头（发文机关标志、份号、密级、紧急程度、分隔红线）及印章完全不被覆盖",
+    "保留发文字号（含六角括号〔〕）与主送机关原文零改动",
+    "保留附件顺序、发文机关署名、成文日期及文末版记（抄送、印发机关与日期、反线）"
+  ],
+  "regionRules": [
+    {
+      "name": "版头",
+      "cues": ["人民政府", "委员会", "办公室文件", "特急", "加急", "秘密", "机密"],
+      "protectedByDefault": true,
+      "allowedActions": ["绝对保护红头字体颜色、字号与分隔红线，严禁正文规则触碰"]
+    },
+    {
+      "name": "文号",
+      "cues": ["〔", "〕", "号", "签发人"],
+      "protectedByDefault": true,
+      "allowedActions": ["严禁改写六角括号〔〕为方括号或中括号，保持原位居中/左右分布"]
+    },
+    {
+      "name": "标题",
+      "cues": ["关于", "的通知", "的请示", "的报告", "的函", "纪要", "的决定"],
+      "protectedByDefault": false,
+      "allowedActions": ["二号（22pt）方正小标宋简体居中，无首行缩进"]
+    },
+    {
+      "name": "主送机关",
+      "cues": ["各省", "各部门", "各单位", "各处室", "："],
+      "protectedByDefault": false,
+      "allowedActions": ["三号（16pt）仿宋_GB2312，左对齐顶格无缩进"]
+    },
+    {
+      "name": "正文",
+      "cues": ["一、", "（一）", "1.", "（1）"],
+      "protectedByDefault": false,
+      "allowedActions": ["三号仿宋_GB2312 + 28磅固定行距 + 首行缩进2字符", "严格区分四级序号字体：一、（黑体）→（一）（楷体）→1.（仿宋加粗）→（1）（仿宋）"]
+    },
+    {
+      "name": "附件说明",
+      "cues": ["附件：", "附件：1."],
+      "protectedByDefault": false,
+      "allowedActions": ["三号仿宋_GB2312，保持附件序号与名称原文不变"]
+    },
+    {
+      "name": "落款",
+      "cues": ["年", "月", "日"],
+      "protectedByDefault": true,
+      "allowedActions": ["保留右对齐/右空四字编排，开启同页保护防止落款与成文日期拆页"]
+    },
+    {
+      "name": "版记",
+      "cues": ["抄送：", "印发", "共印"],
+      "protectedByDefault": true,
+      "allowedActions": ["绝对保护版记表格、四号仿宋与上下反线，严禁正文规则误刷"]
+    }
+  ],
+  "auditChecks": [
+    "核对页边距是否为天头 37mm / 地脚 35mm / 订口 28mm / 翻口 26mm（或用户指定值）",
+    "核对正文是否为三号（16pt）仿宋、固定行距 28pt、首行缩进 2 字符、两端对齐",
+    "核对主标题是否为二号（22pt）小标宋居中无缩进",
+    "核对一二三四级结构层次序号字体（黑体/楷体/仿宋加粗/仿宋）是否准确区分",
+    "核对红头版头、六角括号发文字号、印章与文末版记是否完整保留"
+  ],
+  "forbiddenActions": [
+    "严禁将版头红字、红色分隔线或版记表格刷成正文黑色仿宋",
+    "严禁篡改发文字号中的六角括号〔〕或成文日期写法",
+    "严禁将公文主送机关和落款署名套用首行缩进 2 字符",
+    "严禁把公文四级标题错套成学术论文的居中大字或自动段前分页"
+  ],
+  "advisorySpec": {
+    "advisoryOnly": true,
+    "note": "依据国家标准 GB/T 9704-2012；仅在用户原文与单位样板均未指定时作参考，绝不覆盖显式要求。",
+    "page": {
+      "size": "A4",
+      "widthTwips": 11906,
+      "heightTwips": 16838,
+      "marginsTwips": { "top": 2098, "bottom": 1984, "left": 1587, "right": 1474 },
+      "grid": { "linesPerPage": 22, "charsPerLine": 28 }
+    },
+    "typography": {
+      "title": { "fontName": "方正小标宋简体", "sizePt": 22, "alignment": "Centered", "firstLineIndentChars": 0, "lineSpacingPt": 28 },
+      "addressee": { "fontName": "仿宋_GB2312", "sizePt": 16, "alignment": "Left", "firstLineIndentChars": 0, "lineSpacingPt": 28 },
+      "body": { "fontName": "仿宋_GB2312", "latinName": "Times New Roman", "sizePt": 16, "alignment": "Justified", "firstLineIndentChars": 2, "lineSpacingPt": 28 },
+      "level1": { "fontName": "黑体", "sizePt": 16, "firstLineIndentChars": 2 },
+      "level2": { "fontName": "楷体_GB2312", "sizePt": 16, "firstLineIndentChars": 2 },
+      "level3": { "fontName": "仿宋_GB2312", "sizePt": 16, "bold": true, "firstLineIndentChars": 2 },
+      "level4": { "fontName": "仿宋_GB2312", "sizePt": 16, "bold": false, "firstLineIndentChars": 2 },
+      "pageNumber": { "fontName": "宋体", "sizePt": 14, "style": "— 1 —" }
+    }
+  }
+}

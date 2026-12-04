@@ -27,8 +27,8 @@ const nativeLinearEquation: Plugin = {
     const sha = createHash('sha256').update(code).digest('hex')
     if (sha !== '21d8b80dfba919b1562749c0054c5905fcfb3d6142fa759d6c55df46a74d4adb')
       this.error('DOCX Core 布局版本已变化，请复验线性公式布局适配。')
-    const hook = fileURLToPath(new URL('../src/lib/native-linear-equation.mjs', import.meta.url)).replaceAll('\\', '/')
-    const arrayHook = fileURLToPath(new URL('../src/lib/native-equation-array.mjs', import.meta.url)).replaceAll('\\', '/')
+    const hook = fileURLToPath(new URL('../src/lib/native-linear-equation.ts', import.meta.url)).replaceAll('\\', '/')
+    const arrayHook = fileURLToPath(new URL('../src/lib/native-equation-array.ts', import.meta.url)).replaceAll('\\', '/')
     const edits = [
       ['let re=ig$1(Y);if(re){', 'let re=ig$1(Y);if(re){const linear=studioLinear(Y,e,re);re=linear?{...re,studioLinear:linear}:studioArray(Y,re)??re;'],
       ['function Mr(e,t,n,r,o){switch(e.kind){', `function Mr(e,t,n,r,o){switch(e.kind){

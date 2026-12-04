@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { DocxEditor, useParagraphStyle } from '@docx-editor.dev/vue'
-import { organizeStyleOptions } from '../../shared/style-gallery.mjs'
+import { organizeStyleOptions } from '../../shared/style-gallery.ts'
 import type { StyleCatalog } from '../lib/document-style-catalog'
 
 const props = defineProps<{ catalog: StyleCatalog; actionsDisabled: boolean }>()

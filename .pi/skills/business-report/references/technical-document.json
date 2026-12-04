@@ -1,0 +1,72 @@
+{
+  "version": 2,
+  "documentType": "technical-document",
+  "label": "技术文档与接口设计规范",
+  "regions": [
+    "标题与版本记录",
+    "目录",
+    "正文与架构说明",
+    "步骤与操作指引",
+    "代码块",
+    "参数与接口表",
+    "警示块",
+    "附录"
+  ],
+  "preserve": [
+    "保留代码块、JSON/YAML/SQL 示例、命令行指令、URL 及参数字段名 100% 原文与等宽字体",
+    "保留操作步骤编号、版本修订记录表与注意/警告警示块内容",
+    "保留原生公式、架构图及交叉引用关系"
+  ],
+  "regionRules": [
+    {
+      "name": "标题与版本记录",
+      "cues": ["版本号", "修订记录", "变更日志", "文档状态"],
+      "protectedByDefault": true,
+      "allowedActions": ["保留版本修订表结构，仅做表观与跨页优化"]
+    },
+    {
+      "name": "代码块",
+      "cues": ["```", "curl ", "SELECT ", "import ", "{", "}", "Consolas", "Courier New"],
+      "protectedByDefault": true,
+      "allowedActions": ["绝对排除在中文正文字体、首行缩进和两端对齐之外", "保持等宽字体与左对齐"]
+    },
+    {
+      "name": "参数与接口表",
+      "cues": ["参数名", "字段", "类型", "必填", "默认值", "说明", "HTTP", "状态码"],
+      "protectedByDefault": false,
+      "allowedActions": ["参数名/说明列左对齐", "必填/类型短列居中", "表头底纹与 repeatHeader", "超宽表 fitTableWidth"]
+    },
+    {
+      "name": "警示块",
+      "cues": ["注意：", "警告：", "重要：", "提示：", "NOTE", "WARNING"],
+      "protectedByDefault": true,
+      "allowedActions": ["保留原有底纹、左边框与加粗提示词，不清除局部强调"]
+    }
+  ],
+  "auditChecks": [
+    "核对所有代码块与行内代码等宽字体未被替换成宋体/微软雅黑",
+    "核对接口参数表中长说明列保持左对齐、未超出版心且表头可跨页重复",
+    "核对各级标题层级清晰、编号连续且开启 keepWithNext",
+    "核对步骤列表缩进整齐且操作序号未发生错位",
+    "核对架构图居中无缩进、图题完整对应"
+  ],
+  "forbiddenActions": [
+    "严禁对代码块、命令示例或字段名套用中文字体、首行缩进或两端对齐",
+    "严禁改动接口路径、参数大小写、JSON 键名或错误码数字",
+    "严禁对多列接口说明表套用全表居中",
+    "严禁破坏警示块原有底纹或局部加粗"
+  ],
+  "advisorySpec": {
+    "advisoryOnly": true,
+    "note": "以下参数仅在用户原文与团队模板均未指定时作参考，绝不覆盖显式要求。",
+    "page": { "size": "A4", "widthTwips": 11906, "heightTwips": 16838, "marginsTwips": { "top": 1440, "bottom": 1440, "left": 1440, "right": 1440 } },
+    "typography": {
+      "heading1": { "fontName": "微软雅黑", "latinName": "Segoe UI", "sizePt": 16, "bold": true, "alignment": "Left", "firstLineIndentChars": 0, "keepWithNext": true },
+      "heading2": { "fontName": "微软雅黑", "latinName": "Segoe UI", "sizePt": 14, "bold": true, "alignment": "Left", "firstLineIndentChars": 0, "keepWithNext": true },
+      "heading3": { "fontName": "微软雅黑", "latinName": "Segoe UI", "sizePt": 12, "bold": true, "alignment": "Left", "firstLineIndentChars": 0, "keepWithNext": true },
+      "body": { "fontName": "微软雅黑", "latinName": "Calibri", "sizePt": 10.5, "alignment": "Left", "lineSpacingMultiple": 1.3, "spaceAfterPt": 6 },
+      "code": { "fontName": "Consolas", "sizePt": 9.5, "alignment": "Left", "firstLineIndentChars": 0 }
+    },
+    "tables": { "gridBorderPt": 0.5, "headerFill": "#EEF2F7", "repeatHeader": true, "cantSplit": true }
+  }
+}

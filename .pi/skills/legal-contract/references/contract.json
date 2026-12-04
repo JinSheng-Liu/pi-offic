@@ -1,0 +1,88 @@
+{
+  "version": 2,
+  "documentType": "contract",
+  "label": "法律合同与协议",
+  "regions": [
+    "合同标题",
+    "合同编号与签订信息",
+    "主体信息",
+    "条款",
+    "费用与交付清单表",
+    "签署区",
+    "附件"
+  ],
+  "preserve": [
+    "保留条款原文、金额、中文大写数字、比例、日期及交叉引用零改动",
+    "保留填空横线（____）、勾选框与甲乙方签署字段及签章区",
+    "保留免责/违约/管辖条款原有的局部加粗与下划线显著提示格式",
+    "未经明确授权不重排条款编号（第一条/1.1/（一）），防止交叉引用错位"
+  ],
+  "regionRules": [
+    {
+      "name": "合同标题",
+      "cues": ["合同", "协议", "保密协议", "章程", "制度"],
+      "protectedByDefault": false,
+      "allowedActions": ["居中对齐", "清除首行缩进", "统一标题字体与段后距"]
+    },
+    {
+      "name": "合同编号与签订信息",
+      "cues": ["合同编号", "协议编号", "签订日期", "签订地点"],
+      "protectedByDefault": true,
+      "allowedActions": ["保持原对齐与版位", "禁止套用正文首行缩进"]
+    },
+    {
+      "name": "主体信息",
+      "cues": ["甲方", "乙方", "丙方", "委托方", "受托方", "统一社会信用代码", "法定代表人", "地址", "联系人"],
+      "protectedByDefault": true,
+      "allowedActions": ["保持原有表格或键值对对齐", "禁止压缩空白填空横线", "禁止套用正文缩进"]
+    },
+    {
+      "name": "条款",
+      "cues": ["第一条", "第二条", "1.1", "1.2", "（一）", "鉴于"],
+      "protectedByDefault": false,
+      "allowedActions": ["统一字体字号与行距", "条款一级标题设 keepWithNext", "保留局部加粗/下划线强调"]
+    },
+    {
+      "name": "费用与交付清单表",
+      "cues": ["报价", "费用明细", "付款节点", "交付清单", "合计"],
+      "protectedByDefault": false,
+      "allowedActions": ["全网格细边框", "表头底纹与 repeatHeader", "行 cantSplit 防止拆行", "严禁改动任何金额数字"]
+    },
+    {
+      "name": "签署区",
+      "cues": ["以下无正文", "签署页", "甲方（盖章）", "乙方（盖章）", "授权代表", "法定代表人签字"],
+      "protectedByDefault": true,
+      "allowedActions": ["排除在正文缩进外", "开启 keepWithNext / keepLinesTogether 尽量同页不拆散", "签章表格保持原无框或原边框并设 cantSplit"]
+    },
+    {
+      "name": "附件",
+      "cues": ["附件一", "附件二", "附件1", "附录"],
+      "protectedByDefault": false,
+      "allowedActions": ["与正文章节视觉清晰区分", "保持附件顺序及标题独立"]
+    }
+  ],
+  "auditChecks": [
+    "核对正文文本、金额、大写数字、日期、比例与填空横线是否 100% 与原稿一致",
+    "核对条/款/项编号是否连续且未发生漂移",
+    "核对免责/违约/管辖条款原有的局部加粗与下划线是否完整保留",
+    "核对甲乙方主体信息栏与文末签署区是否未被正文首行缩进误刷",
+    "核对清单表格跨页表头重复、禁断行及版心宽度适配"
+  ],
+  "forbiddenActions": [
+    "严禁增删改任何条款文字、金额、大写数字、日期或主体名称",
+    "严禁暴力清空段落内原有的局部加粗或下划线格式",
+    "严禁未经明确授权将手工条款编号转为自动编号或合并条款段落",
+    "严禁把正文首行缩进 2 字符套用到签章落款区或无框主体信息表"
+  ],
+  "advisorySpec": {
+    "advisoryOnly": true,
+    "note": "以下参数仅在用户原文与绑定样板均未指定时作参考，绝不覆盖显式要求。",
+    "page": { "size": "A4", "widthTwips": 11906, "heightTwips": 16838, "marginsTwips": { "top": 1440, "bottom": 1440, "left": 1800, "right": 1800 } },
+    "typography": {
+      "title": { "fontName": "黑体", "sizePt": 22, "bold": true, "alignment": "Centered", "firstLineIndentChars": 0 },
+      "clauseHeading": { "fontName": "黑体", "latinName": "Times New Roman", "sizePt": 12, "bold": true, "keepWithNext": true },
+      "body": { "fontName": "宋体", "latinName": "Times New Roman", "sizePt": 12, "alignment": "Justified", "firstLineIndentChars": 2, "lineSpacingPt": 22 }
+    },
+    "tables": { "gridBorderPt": 0.5, "repeatHeader": true, "cantSplit": true, "headerFill": "#F2F2F2" }
+  }
+}

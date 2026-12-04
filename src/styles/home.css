@@ -532,7 +532,7 @@
   font-size: 13px;
 }
 
-/* Document Cover Cards: Soft Tray + Real Miniature A4 Paper Preview */
+/* 首页文稿卡片：柔和托盘与真实 A4 缩略预览 */
 .board-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -855,7 +855,7 @@
   color: var(--studio-accent);
 }
 
-/* Fullscreen Drop Veil */
+/* 全屏拖拽上传遮罩 */
 .drop-veil {
   position: absolute;
   inset: 16px;

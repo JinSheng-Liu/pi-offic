@@ -1,5 +1,5 @@
 import { unzipSync } from 'fflate'
-import { studioStyleFamily } from '../../shared/style-gallery.mjs'
+import { studioStyleFamily } from '../../shared/style-gallery.ts'
 
 const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 export type StyleCatalog = ReadonlyMap<string, { family?: string; quick: boolean }>
@@ -26,7 +26,7 @@ export function readStyleCatalog(bytes: ArrayBuffer | Uint8Array): StyleCatalog 
       })
     }
   } catch {
-    // The editor remains authoritative; an unreadable catalog never hides options.
+    // 编辑器本身始终为权威数据源；样式目录解析失败绝不隐藏可选项。
     return new Map()
   }
   return catalog

@@ -55,7 +55,7 @@ import type { DocumentMeta } from './types'
 import { summarizeTemplateHuman } from './lib/template-presets'
 import type { LayoutTemplate } from './layoutTemplates'
 
-// Vite forwards this one slot to the pinned SDK's existing toolbar.
+// Vite 插件会将此插槽透传至锁定版本编辑器 SDK 的工具栏。
 type EditorArgs = Parameters<typeof NativeDocxEditor>
 type EditorSlots = NonNullable<EditorArgs[1]>['slots']
 const DocxEditor = NativeDocxEditor as ((props: EditorArgs[0], context?: {
@@ -111,7 +111,7 @@ const accountNeedsAttention = computed(() => {
 function syncAccount() { if (workspaceRequests.isWorkspaceActive()) void refreshAfterTask().catch(() => {}) }
 watch(canEnter, allowed => {
   if (allowed) return
-  // A native modal remains in the top layer when its workspace is hidden.
+  // 工作区隐藏时关闭仍处于顶层的原生弹窗
   workspaceRoot.value?.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach(dialog => dialog.close())
 }, { flush: 'sync' })
 
@@ -1213,8 +1213,8 @@ async function confirmDeleteDocument() {
             </span>
           </button>
           <button
-            class="sidebar-nav-row is-footer-row"
             v-else
+            class="sidebar-nav-row is-footer-row"
             :class="{ 'is-unconfigured': !modelConfigured }"
             type="button"
             :data-tooltip="modelConfigured ? `模型：${modelName}` : '配置模型服务'"
@@ -1260,6 +1260,8 @@ async function confirmDeleteDocument() {
           <X :size="14" />
         </button>
       </div>
+
+      <p v-if="documentBusy && !documentId" class="editor-loading workspace-open-status" role="status">正在打开文档…</p>
 
       <!-- 移动端二级页面顶部抽屉入口 -->
       <header v-if="isMobile && (templatesPageOpen || documentsPageOpen)" class="mobile-chrome-bar">
@@ -1752,13 +1754,12 @@ async function confirmDeleteDocument() {
             >
               <div v-if="aiBusy || refreshingAfterTask" class="editor-processing-bar" aria-hidden="true" />
 
-              <div v-if="documentBusy" class="editor-loading" role="status">
-                <div class="loading-lines"><i /><i /><i /></div>
+              <div v-if="documentBusy" class="editor-loading editor-loading-overlay" role="status">
+                <div class="loading-lines" aria-hidden="true"><i /><i /><i /></div>
                 <p>正在同步文档…</p>
               </div>
 
               <DocxEditor
-                v-if="!documentBusy"
                 :key="documentKey"
                 ref="editorRef"
                 :document="documentData"
@@ -2051,3 +2052,17 @@ async function confirmDeleteDocument() {
     </dialog>
   </main>
 </template>
+
+<style scoped>
+.editor-loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  background: var(--studio-editor-bg);
+}
+
+.workspace-open-status {
+  height: auto;
+  margin: 8px 0;
+}
+</style>

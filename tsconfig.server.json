@@ -1,0 +1,50 @@
+{
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.server.tsbuildinfo",
+    "target": "ES2024",
+    "lib": ["ES2024"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "allowJs": true,
+    "checkJs": false,
+    "verbatimModuleSyntax": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": {
+      "@earendil-works/pi-coding-agent": ["./vendor/pi/packages/coding-agent/src/index.ts"],
+      "@earendil-works/pi-coding-agent/*": ["./vendor/pi/packages/coding-agent/src/*"],
+      "@earendil-works/pi-agent-core": ["./vendor/pi/packages/agent/src/index.ts"],
+      "@earendil-works/pi-ai": ["./vendor/pi/packages/ai/src/index.ts"],
+      "@earendil-works/pi-ai/*": [
+        "./vendor/pi/packages/ai/src/*.ts",
+        "./vendor/pi/packages/ai/src/providers/*.ts"
+      ],
+      "@earendil-works/pi-tui": ["./vendor/pi/packages/tui/src/index.ts"],
+      "@earendil-works/pi-tui/*": ["./vendor/pi/packages/tui/src/*"],
+      "@earendil-works/pi-mcp": ["./vendor/pi/packages/mcp/src/index.ts"],
+      "@earendil-works/pi-mcp/*": ["./vendor/pi/packages/mcp/src/*"],
+      "@earendil-works/pi-codemode": ["./vendor/pi/packages/codemode/src/index.ts"],
+      "@earendil-works/pi-codemode/*": ["./vendor/pi/packages/codemode/src/*"],
+      "@earendil-works/pi-telemetry": ["./vendor/pi/packages/telemetry/src/index.ts"],
+      "@earendil-works/pi-telemetry/*": ["./vendor/pi/packages/telemetry/src/*"],
+      "@earendil-works/pi-env": ["./vendor/pi/packages/env/src/index.ts"],
+      "@earendil-works/chord": ["./vendor/pi/packages/chord/src/index.ts"],
+      "@earendil-works/chord/*": ["./vendor/pi/packages/chord/src/*"],
+      "typebox": ["./vendor/pi/node_modules/typebox"]
+    }
+  },
+  "include": [
+    "server/**/*.ts",
+    "shared/**/*.ts"
+  ],
+  "exclude": [
+    "vendor/**",
+    "node_modules/**",
+    "dist/**"
+  ]
+}

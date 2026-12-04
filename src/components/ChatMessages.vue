@@ -37,8 +37,13 @@ function activityLabel(step: AgentActivity) {
   if (step.state === 'error') return `${step.label}失败`
   if (step.state === 'cancelled') return `${step.label}已中断`
   if (step.state !== 'running') return step.label
-  if (step.kind === 'reasoning') return '模型正在推理'
+  if (step.kind === 'reasoning') return '正在分析排版方案'
   return `正在${step.label}`
+}
+
+function hasStepDetails(step: AgentActivity) {
+  if (step.kind === 'reasoning') return false
+  return Boolean(step.details?.length || step.input || step.output)
 }
 
 function activeActivityLabel(activities: AgentActivity[]) {
@@ -48,6 +53,14 @@ function activeActivityLabel(activities: AgentActivity[]) {
 
 function settledActivityCount(activities: AgentActivity[]) {
   return activities.filter(step => step.state !== 'running').length
+}
+
+function activityCountLabel(activities: AgentActivity[]) {
+  const failed = activities.filter(step => step.state === 'error').length
+  const interrupted = activities.filter(step => step.state === 'cancelled').length
+  return `已结束 ${settledActivityCount(activities)}/${activities.length} 项` +
+    (failed ? ` · ${failed} 项失败` : '') +
+    (interrupted ? ` · ${interrupted} 项中断` : '')
 }
 
 function progressTitle(line: ChatLine, index: number) {
@@ -115,9 +128,20 @@ function resultLabel(line: ChatLine) {
   if (line.status === '校排已完成') return '排版完成'
   if (line.status === '模板已应用') return line.savedChanges ? '模板已应用，已保存' : '模板已应用'
   if (!['已暂停', '未完成', '部分完成'].includes(line.status || '')) return ''
+  if (line.status === '部分完成' && !line.savedChanges) return '部分完成 · 无已保存的修改'
   return line.savedChanges ? `${line.status} · 修改已保存` : line.status
 }
 
+
+const resultAnnouncement = ref('')
+watch(() => props.busy, (busy) => {
+  resultAnnouncement.value = ''
+  if (busy) return
+  const line = props.lines.at(-1)
+  if (line?.role !== 'assistant') return
+  if (line.status === '未完成' && line.taskNote && line.taskNote !== line.text.trim()) return
+  resultAnnouncement.value = resultLabel(line) || line.status || ''
+})
 function getStepStateText(state: string) {
   switch (state) {
     case 'complete':
@@ -182,7 +206,8 @@ watch(
   () => {
     const last = props.lines.at(-1)
     return [props.lines.length, last?.text, last?.status, last?.updates?.length,
-      last?.activities?.map(step => step.state).join(','), last?.steps?.map(step => `${step.state}:${step.label}:${step.detail || ''}`).join(',')]
+      last?.activities?.map(step => `${step.state}:${step.detail || ''}`).join(','),
+      last?.steps?.map(step => `${step.state}:${step.label}:${step.detail || ''}`).join(',')]
   },
   async () => {
     await nextTick()
@@ -199,6 +224,7 @@ watch(
     class="chat-scroll"
     @scroll.passive="trackScroll"
   >
+    <span class="visually-hidden" role="status">{{ resultAnnouncement }}</span>
     <div class="chat-top-fade" :class="{ 'is-visible': scrolledTop }" aria-hidden="true" />
     <button v-if="hasUnseenUpdates" class="chat-follow-latest button button-quiet button-compact" type="button" @click="followLatest">
       <ArrowDown :size="13" aria-hidden="true" /> 回到最新
@@ -260,14 +286,15 @@ watch(
 
           <div v-for="(note, noteIndex) in line.updates" :key="noteIndex"
             class="studio-prose agent-narration" v-html="markdown.render(note)" />
+
+          <!-- Agent 执行过程时间线 -->
           <details v-if="line.activities?.length" class="agent-progress" :open="isActiveTurn(index)">
             <summary class="agent-progress-heading">
               <strong>{{ progressTitle(line, index) }}</strong>
-              <span class="agent-progress-count"
-                :aria-label="`已结束 ${settledActivityCount(line.activities)} 项，共 ${line.activities.length} 项`">
-                {{ settledActivityCount(line.activities) }}/{{ line.activities.length }}
+              <span class="agent-progress-count">
+                {{ activityCountLabel(line.activities) }}
               </span>
-              <ChevronDown class="agent-progress-chevron" :size="15" aria-hidden="true" />
+              <ChevronDown class="agent-progress-chevron" :size="14" aria-hidden="true" />
               <span v-if="activeActivityLabel(line.activities)" class="agent-progress-current">
                 {{ activeActivityLabel(line.activities) }}
               </span>
@@ -276,36 +303,74 @@ watch(
               <div :style="{ width: `${settledActivityCount(line.activities) / line.activities.length * 100}%` }" />
             </div>
             <ol class="agent-progress-steps" aria-label="处理步骤" role="list">
-              <li v-for="step in line.activities" :key="step.id" class="agent-progress-step"
-                :data-state="step.state" :data-kind="step.kind" :aria-current="step.state === 'running' ? 'step' : undefined">
+              <li
+                v-for="step in line.activities"
+                :key="step.id"
+                class="agent-progress-step"
+                :data-state="step.state"
+                :data-kind="step.kind"
+                :data-category="step.category"
+                :aria-current="step.state === 'running' ? 'step' : undefined"
+              >
                 <span class="agent-progress-icon" aria-hidden="true">
                   <Check v-if="step.state === 'complete'" :size="14" :stroke-width="3" />
                   <AgentActivityIndicator v-else-if="step.state === 'running'" :size="20" />
                   <CircleAlert v-else :size="15" />
                 </span>
-                <div class="agent-progress-copy">
-                  <span class="agent-progress-action">{{ activityLabel(step) }}</span>
-                  <span v-if="step.detail" class="agent-progress-context">{{ step.detail }}</span>
-                  <details v-if="step.tag && (step.input || step.output)" class="agent-tool-detail">
-                    <summary :aria-label="`查看 ${step.tag} 的输入和输出`">
-                      <code>{{ step.tag }}</code>
-                      <ChevronDown :size="12" aria-hidden="true" />
+
+                <div class="agent-progress-body">
+                  <details v-if="hasStepDetails(step)" class="agent-step-disclosure" :open="step.state === 'error'">
+                    <summary class="agent-step-row">
+                      <span class="agent-progress-action">{{ activityLabel(step) }}</span>
+                      <span v-if="step.detail" class="agent-progress-context" :class="{ 'is-error': step.state === 'error' }">
+                        {{ step.detail }}
+                      </span>
+                      <ChevronRight class="agent-step-chevron" :size="13" aria-hidden="true" />
                     </summary>
-                    <dl>
-                      <template v-if="step.input">
-                        <dt>输入</dt>
-                        <dd><pre>{{ step.input }}</pre></dd>
-                      </template>
-                      <dt>输出</dt>
-                      <dd><pre v-if="step.output">{{ step.output }}</pre><span v-else>{{ step.state === 'running' ? '等待工具返回' : '无可展示的输出' }}</span></dd>
-                    </dl>
+
+                    <div class="agent-step-panel">
+                      <ul v-if="step.details?.length" class="agent-detail-list" role="list">
+                        <li
+                          v-for="(item, detailIndex) in step.details"
+                          :key="detailIndex"
+                          class="agent-detail-item"
+                          :data-kind="item.kind"
+                        >
+                          <span v-if="item.label" class="agent-detail-label">{{ item.label }}</span>
+                          <span class="agent-detail-text">{{ item.text }}</span>
+                        </li>
+                      </ul>
+                      <p v-else-if="step.state === 'running'" class="agent-detail-pending">正在执行，等待返回结果…</p>
+
+                      <details v-if="step.input || step.output" class="agent-raw-disclosure">
+                        <summary class="agent-raw-trigger">
+                          <span>查看原始数据</span>
+                          <ChevronRight class="agent-raw-chevron" :size="11" aria-hidden="true" />
+                        </summary>
+                        <div class="agent-raw-body">
+                          <div v-if="step.tag" class="agent-raw-meta">工具标识：<code>{{ step.tag }}</code></div>
+                          <template v-if="step.input">
+                            <span class="agent-raw-heading">请求参数</span>
+                            <pre>{{ step.input }}</pre>
+                          </template>
+                          <template v-if="step.output">
+                            <span class="agent-raw-heading">返回数据</span>
+                            <pre>{{ step.output }}</pre>
+                          </template>
+                        </div>
+                      </details>
+                    </div>
                   </details>
-                  <code v-else-if="step.tag" class="agent-tool-name">{{ step.tag }}</code>
+
+                  <div v-else class="agent-step-row is-static">
+                    <span class="agent-progress-action">{{ activityLabel(step) }}</span>
+                    <span v-if="step.detail" class="agent-progress-context">{{ step.detail }}</span>
+                  </div>
                 </div>
               </li>
             </ol>
           </details>
-          <p v-if="isActiveTurn(index) && !line.activities?.length && !line.text" class="agent-progress-waiting" role="status">等待模型响应</p>
+          <p v-if="isActiveTurn(index) && !line.activities?.length && !line.text" class="agent-progress-waiting" role="status">正在连接文序…</p>
 
           <!-- 正文输出 -->
           <div

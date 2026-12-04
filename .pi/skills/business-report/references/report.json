@@ -1,0 +1,85 @@
+{
+  "version": 2,
+  "documentType": "report",
+  "label": "商业报告、项目方案与标书",
+  "regions": [
+    "封面与汇报信息",
+    "标题",
+    "执行摘要",
+    "目录",
+    "正文",
+    "数据指标表",
+    "说明矩阵表",
+    "图表与题注",
+    "附录与免责声明"
+  ],
+  "preserve": [
+    "保留封面视觉结构、目录域及版权/保密/免责声明原文",
+    "保留图表数据、指标数值、局部加粗强调及题注关联",
+    "保留原有分节及附录顺序，说明矩阵表严禁一刀切全表居中"
+  ],
+  "regionRules": [
+    {
+      "name": "封面与汇报信息",
+      "cues": ["项目名称", "实施方案", "研究报告", "投标文件", "汇报人", "编制单位"],
+      "protectedByDefault": true,
+      "allowedActions": ["默认保持原封面结构，仅明确授权时调整"]
+    },
+    {
+      "name": "执行摘要",
+      "cues": ["执行摘要", "核心结论", "摘要", "概述"],
+      "protectedByDefault": false,
+      "allowedActions": ["保持简洁段落间距与原有重点加粗"]
+    },
+    {
+      "name": "数据指标表",
+      "cues": ["报价表", "预算", "KPI", "指标", "统计", "汇总"],
+      "protectedByDefault": false,
+      "allowedActions": ["主题色浅底纹表头加粗居中", "短数据单元格居中", "开启 repeatHeader / cantSplit", "超宽表 fitTableWidth"]
+    },
+    {
+      "name": "说明矩阵表",
+      "cues": ["需求对照", "风险清单", "里程碑", "职责分工", "偏离表", "评分索引"],
+      "protectedByDefault": false,
+      "allowedActions": ["长说明列强制左对齐保留阅读留白", "严禁套用全表居中", "开启 repeatHeader / cantSplit"]
+    },
+    {
+      "name": "图表与题注",
+      "cues": ["图1", "表1", "资料来源", "数据来源"],
+      "protectedByDefault": false,
+      "allowedActions": ["居中无缩进五号字", "浮动图片缩放/环绕须带 expectedName", "表注/来源左对齐小五字"]
+    },
+    {
+      "name": "附录与免责声明",
+      "cues": ["附录", "免责声明", "保密声明", "签章"],
+      "protectedByDefault": true,
+      "allowedActions": ["保持附录顺序与声明原文完整"]
+    }
+  ],
+  "auditChecks": [
+    "核对各级标题视觉层级清晰、无缩进且全部开启 keepWithNext",
+    "核对数据指标表与说明矩阵表是否已区分对齐策略，无超出版心表格",
+    "核对跨页长表是否开启 repeatHeader 与 cantSplit",
+    "核对图文环绕、等比缩放宽度及图片段无首行缩进",
+    "核对关键数字指标与局部重点加粗/标色未被暴力清除"
+  ],
+  "forbiddenActions": [
+    "严禁对含长段落描述的说明矩阵表执行全表居中",
+    "严禁未先检查 floatingObjects 及传入 expectedName 就调整浮动图片",
+    "严禁修改报价数字、指标百分比或商业承诺文字",
+    "严禁把正文首行缩进套用到封面、标题、图片或免责声明"
+  ],
+  "advisorySpec": {
+    "advisoryOnly": true,
+    "note": "以下参数仅在用户原文与企业样板均未指定时作参考，绝不覆盖显式要求。",
+    "page": { "size": "A4", "widthTwips": 11906, "heightTwips": 16838, "marginsTwips": { "top": 1440, "bottom": 1440, "left": 1440, "right": 1440 } },
+    "typography": {
+      "heading1": { "fontName": "微软雅黑", "latinName": "Calibri", "sizePt": 16, "bold": true, "alignment": "Left", "firstLineIndentChars": 0, "keepWithNext": true },
+      "heading2": { "fontName": "微软雅黑", "latinName": "Calibri", "sizePt": 14, "bold": true, "alignment": "Left", "firstLineIndentChars": 0, "keepWithNext": true },
+      "heading3": { "fontName": "微软雅黑", "latinName": "Calibri", "sizePt": 12, "bold": true, "alignment": "Left", "firstLineIndentChars": 0, "keepWithNext": true },
+      "body": { "fontName": "微软雅黑", "latinName": "Calibri", "sizePt": 10.5, "alignment": "Justified", "lineSpacingMultiple": 1.35, "spaceAfterPt": 6 },
+      "tableText": { "fontName": "微软雅黑", "latinName": "Calibri", "sizePt": 9.5 }
+    },
+    "tables": { "gridBorderPt": 0.5, "headerFill": "#D9E2F3", "repeatHeader": true, "cantSplit": true }
+  }
+}

@@ -38,8 +38,8 @@ function bindEditorScroll() {
   headingIndexDirty = true
   offsets.clear()
   if (scrollElement && typeof MutationObserver !== 'undefined') {
-    // Virtual pages can mount/unmount while scrolling. Rebuild only when their
-    // DOM changes; a scroll event alone never walks all document paragraphs.
+    // 滚动时虚拟分页会动态挂载/卸载；仅在 DOM 实际变化时重建大纲，
+    // 单纯滚动事件绝不遍历整篇文档的所有段落。
     contentObserver = new MutationObserver(invalidateHeadingIndex)
     contentObserver.observe(scrollElement, { childList: true, subtree: true })
   }

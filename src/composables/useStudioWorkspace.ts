@@ -1,10 +1,10 @@
-import { createWorkspaceDocumentIO, type DirectoryPreviewUpdate } from './workspace-document-io'
+import { createWorkspaceDocumentIO } from './workspace-document-io'
 import { applyAgentActivity, applyReplyTextEvent } from './workspace-reply-stream'
 import { bodyStoryRoot, storyParagraphs, paragraphTextOf, paraIdOf } from '@docx-editor.dev/core/store'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import type { DocxEditorInstance } from '@docx-editor.dev/core/editor'
 import type { DocxEditorRef } from '@docx-editor.dev/vue'
-import { createBlankDocumentBytes } from '../../shared/blank-document.mjs'
+import { createBlankDocumentBytes } from '../../shared/blank-document.ts'
 import type { DocumentMeta, ChatLine } from '../types'
 import { consumeEvents } from '../lib/api'
 import type { useWorkspaceRequests } from './useWorkspaceRequests'
@@ -44,7 +44,6 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
   const fileName = ref('未打开文档')
   const revision = ref(0)
   const previewRevision = ref(0)
-  const directoryPreviewUpdate = shallowRef<DirectoryPreviewUpdate | null>(null)
   const dirty = ref(false)
   const isBlankDraft = computed(() => documentId.value === blankDraftId)
   const needsSave = computed(() => isBlankDraft.value || dirty.value)
@@ -67,9 +66,10 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
   const errorMessage = ref('')
   const closeDialog = ref<HTMLDialogElement | null>(null)
   const switchAfterClose = ref<string | null>(null)
-  const previewBehind = computed(
-    () => Boolean(documentId.value) && previewRevision.value !== revision.value,
-  )
+  const candidateShown = ref('')
+  const previewBehind = computed(() => Boolean(documentId.value) && (
+    previewRevision.value !== revision.value || candidateShown.value === documentId.value
+  ))
   const closingBlocked = computed(
     () =>
       aiBusy.value ||
@@ -78,7 +78,16 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
       refreshingAfterTask.value ||
       previewBehind.value,
   )
-  const chatInput = ref('')
+  const chatDrafts = reactive(new Map<string, string>())
+  let chatInputGeneration = 0
+  const chatInput = computed({
+    get: () => chatDrafts.get(documentId.value) ?? '',
+    set: (value: string) => {
+      chatInputGeneration++
+      if (value) chatDrafts.set(documentId.value, value)
+      else chatDrafts.delete(documentId.value)
+    },
+  })
   const layoutTemplates = ref<LayoutTemplate[]>([])
   const templatesLoading = ref(false)
   const selectedTemplate = ref<LayoutTemplate | null>(null)
@@ -133,12 +142,13 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
   }
 
   async function retryPreview() {
-    if (!documentId.value || !previewBehind.value || aiBusy.value || refreshingAfterTask.value || dirty.value) return
+    if (!previewBehind.value || aiBusy.value || refreshingAfterTask.value || documentBusy.value || saving.value || dirty.value) return
     refreshingAfterTask.value = true
     errorMessage.value = ''
     try {
       await refreshMetadataOnly(documentId.value)
     } catch (error) {
+      previewSyncFailed.value = true
       errorMessage.value = error instanceof Error ? error.message : '文档同步失败'
     } finally {
       refreshingAfterTask.value = false
@@ -217,11 +227,8 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
   const pendingTask = computed(() => current.value?.activeTask)
   const editingBlocked = computed(() => closingBlocked.value || pendingTask.value?.state === 'running')
   const exportBlocked = computed(() => {
-    const update = directoryPreviewUpdate.value
-    const directoryOnly = update?.id === documentId.value &&
-      update.from === previewRevision.value && update.to === revision.value && !dirty.value
     return !documentId.value || candidateShown.value === documentId.value || saving.value || documentBusy.value || refreshingAfterTask.value ||
-      (previewBehind.value && !directoryOnly) || (dirty.value && editingBlocked.value)
+      previewBehind.value || (dirty.value && editingBlocked.value)
   })
 
   const chatLines = computed(
@@ -240,11 +247,6 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
   })
 
   async function fetchDocument(id: string, preserveConversation = false) {
-    clearAgentCursor()
-    selectionContext.value = null
-    selectedTemplate.value = null
-    selectedSample.value = null
-    lastTemplateTask.value = null
     const meta = await api<DocumentMeta>(`/api/documents/${id}`)
     // 编辑器只载入与元数据匹配的工作稿，避免把旧字节交给新修订的操作。
     const [file, history] = await Promise.all([
@@ -255,13 +257,21 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
     if (Number(file.headers.get('x-document-revision')) !== meta.revision)
       throw new Error('工作稿已更新，请重新打开')
     const loadedBytes = await file.arrayBuffer()
+    const loadedStyles = readStyleCatalog(loadedBytes)
+    clearAgentCursor()
+    selectionContext.value = null
+    selectedTemplate.value = null
+    selectedSample.value = null
+    lastTemplateTask.value = null
+    candidateShown.value = ''
+    if (documentId.value === blankDraftId && meta.id !== blankDraftId) chatDrafts.delete(blankDraftId)
     documentId.value = meta.id
     revision.value = meta.revision
     previewRevision.value = meta.revision
     previewSyncFailed.value = false
     fileName.value = meta.name
     documentData.value = loadedBytes
-    styleCatalog.value = readStyleCatalog(loadedBytes)
+    styleCatalog.value = loadedStyles
     documentKey.value++
     updateMetadata(meta)
     dirty.value = false
@@ -283,10 +293,10 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
   }
 
   async function refreshMetadataOnly(id: string) {
-    let meta = await api<DocumentMeta>(`/api/documents/${id}`)
+    const meta = await api<DocumentMeta>(`/api/documents/${id}`)
     if (documentId.value !== id) return
     revision.value = Math.max(revision.value, meta.revision)
-    if (previewRevision.value < revision.value) await syncPreview(id, revision.value)
+    if (previewBehind.value) await syncPreview(id, revision.value)
     if (documentId.value !== id) return
     updateMetadata(meta)
   }
@@ -337,6 +347,7 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
         method: 'DELETE',
       })
       documents.value = documents.value.filter((doc) => doc.id !== id)
+      chatDrafts.delete(id)
       if (documentId.value === id) finishClose()
       return true
     } catch (error) {
@@ -532,6 +543,8 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
   }
 
   function resetDocument() {
+    chatDrafts.delete(blankDraftId)
+    candidateShown.value = ''
     documentId.value = ''
     revision.value = 0
     previewRevision.value = 0
@@ -545,7 +558,6 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
     fileName.value = '未打开文档'
     clearAgentCursor()
     selectionContext.value = null
-    chatInput.value = ''
     selectedTemplate.value = null
     selectedSample.value = null
     lastTemplateTask.value = null
@@ -589,24 +601,10 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
       return
     }
     if (dirty.value && !discard) return
-    const wasHome = !documentId.value
-    const known = documents.value.find((doc) => doc.id === id)
-    if (wasHome && known) {
-      documentId.value = known.id
-      fileName.value = known.name
-      revision.value = known.revision
-      previewRevision.value = known.revision
-    }
     documentBusy.value = true
     try {
       await fetchDocument(id)
     } catch (error) {
-      if (wasHome) {
-        documentId.value = ''
-        fileName.value = '未打开文档'
-        revision.value = 0
-        previewRevision.value = 0
-      }
       errorMessage.value =
         error instanceof Error ? error.message : '文档切换失败'
     } finally {
@@ -724,9 +722,10 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
     const resumeTemplate = runOptions?.resumeTemplate
     const template = resumeTemplate ? null : selectedTemplate.value
     const sample = resumeTemplate || template ? null : selectedSample.value
-    const draft = chatInput.value.trim()
+    const draft = chatInput.value
+    const submittedInputGeneration = chatInputGeneration
     const prompt =
-      draft ||
+      draft.trim() ||
       (resumeTemplate
         ? '继续此模板任务'
         : template || sample
@@ -771,16 +770,21 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
       steps: [],
     })
     lines.push(reply)
-    chatInput.value = ''
+    const canClearDraft = chatInputGeneration === submittedInputGeneration
+    if (canClearDraft) chatInput.value = ''
+    const clearedInputGeneration = chatInputGeneration
     selectionContext.value = null
 
-    function restoreAccountInput(status: number) {
+    function restoreRejectedInput(restoreContext: boolean) {
       if (documentId.value !== targetDocId) return
-      if (!chatInput.value) chatInput.value = draft
-      if (template && !selectedTemplate.value) selectedTemplate.value = template
-      if (sample && !selectedSample.value) selectedSample.value = sample
-      if (activeSelection && !selectionContext.value) selectionContext.value = activeSelection
-      options?.onAccountRequired?.(status)
+      if (canClearDraft && chatInputGeneration === clearedInputGeneration && !chatInput.value && draft) {
+        chatInput.value = draft
+      }
+      if (restoreContext) {
+        if (template && !selectedTemplate.value) selectedTemplate.value = template
+        if (sample && !selectedSample.value) selectedSample.value = sample
+        if (activeSelection && !selectionContext.value) selectionContext.value = activeSelection
+      }
     }
 
     let firstCommitNoticeAt: number | undefined
@@ -848,11 +852,11 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
       if (response.ok && template) {
         selectedTemplate.value = null
         lastTemplateTask.value = null
-      } else if (response.status === 401 || response.status === 402) {
-        restoreAccountInput(response.status)
-      } else if (!response.ok && (template || sample || resumeTemplate)) {
-        if (!chatInput.value) chatInput.value = draft
-        if (!selectionContext.value && template) selectionContext.value = activeSelection
+      } else if (response.status === 401 || response.status === 402 || response.status === 409) {
+        restoreRejectedInput(true)
+        if (response.status === 401 || response.status === 402) options?.onAccountRequired?.(response.status)
+      } else if (response.status === 503 || (response.status >= 400 && response.status < 500 && ![408, 499].includes(response.status))) {
+        restoreRejectedInput(Boolean(template || sample))
       }
 
       let completed = false
@@ -915,10 +919,6 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
             })
         }
         if (event === 'task_result') {
-          if (Number.isSafeInteger(payload.currentRevision) &&
-            payload.verifiedRequirements?.itemIds?.includes('toc-page-numbers')) {
-            markTaskDirectorySaved(targetDocId, payload.currentRevision)
-          }
           reply.savedChanges = Boolean(payload.committedRevisions?.length) || reply.savedChanges
           if (Array.isArray(payload.checklist?.items)) updateReplyChecklist(payload.checklist.items)
           if (!reply.taskNote && !payload.templateApplication && payload.state === 'partial' &&
@@ -943,7 +943,10 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
         }
         if (event === 'error') {
           const status = payload.status
-          if (status === 401 || status === 402) restoreAccountInput(status)
+          if (status === 401 || status === 402) {
+            if (!reply.savedChanges) restoreRejectedInput(true)
+            options?.onAccountRequired?.(status)
+          }
           throw new Error(payload.message)
         }
       }
@@ -963,9 +966,6 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
       if (!dirty.value && targetDocId) {
         try {
           await refreshMetadataOnly(targetDocId)
-          if (documentId.value === targetDocId && candidateShown.value === targetDocId) {
-            await syncPreview(targetDocId, revision.value)
-          }
           if (
             (template || sample || resumeTemplate) &&
             !lastTemplateTask.value &&
@@ -1040,12 +1040,16 @@ export function useStudioWorkspace(requests: ReturnType<typeof useWorkspaceReque
     })
   }
 
-  const { syncPreview, candidateShown, submitTaskDirectoryLayout, markTaskDirectorySaved, saveFile, exportFile, exporting } = createWorkspaceDocumentIO(requests, {
-    editorRef, documentId, fileName, revision, previewRevision, directoryPreviewUpdate, dirty, saving,
+  const { syncPreview, submitTaskDirectoryLayout, saveFile, exportFile, exporting } = createWorkspaceDocumentIO(requests, {
+    editorRef, documentId, fileName, revision, previewRevision, dirty, saving,
     previewBehind, isBlankDraft, exportBlocked, pendingTask, errorMessage, styleCatalog,
-    canRefreshDirectory: computed(() => nativeTocPageCacheReady.value && !aiBusy.value && !documentBusy.value && !refreshingAfterTask.value && !dirty.value && !saving.value && !pendingTask.value),
-    previewSyncFailed, getEditGeneration: () => editGeneration, updateMetadata,
+    candidateShown, previewSyncFailed, getEditGeneration: () => editGeneration, updateMetadata,
     getEditorFrame: options?.getEditorFrame,
+    onFirstSave: (id) => {
+      const draft = chatDrafts.get(blankDraftId)
+      if (draft) chatDrafts.set(id, draft)
+      chatDrafts.delete(blankDraftId)
+    },
   })
 
   onMounted(async () => {

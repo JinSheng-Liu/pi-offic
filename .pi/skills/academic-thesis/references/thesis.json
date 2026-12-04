@@ -1,0 +1,114 @@
+{
+  "version": 2,
+  "documentType": "thesis",
+  "label": "学位论文",
+  "regions": [
+    "中文封面",
+    "英文封面",
+    "声明与授权书",
+    "中文摘要",
+    "英文摘要",
+    "目录",
+    "正文",
+    "图表题注",
+    "参考文献",
+    "致谢与附录"
+  ],
+  "preserve": [
+    "保留中文/英文封面作者信息、学校字段及中英文封面间分页边界",
+    "保留原创性声明与版权使用授权书原文、签名栏与日期区",
+    "保留原生公式（oMath）、图表、书签（_Toc）、交叉引用（REF/PAGEREF/SEQ）及参考文献编号",
+    "未获明确授权不得拆分同段摘要标签与正文，不得擅自插入分节符"
+  ],
+  "regionRules": [
+    {
+      "name": "中文封面",
+      "cues": ["本科毕业论文", "硕士学位论文", "博士学位论文", "专业", "指导教师", "学号"],
+      "protectedByDefault": true,
+      "allowedActions": ["默认保持原样", "仅明确授权时执行 coverLayout 或 restore_reference(region='cover')"]
+    },
+    {
+      "name": "英文封面",
+      "cues": ["Thesis for", "Dissertation submitted", "Supervised by"],
+      "protectedByDefault": true,
+      "allowedActions": ["保留与中文封面之间的硬分页符或 pageBreakBefore", "禁止套用中文正文缩进"]
+    },
+    {
+      "name": "声明与授权书",
+      "cues": ["原创性声明", "独创性声明", "版权使用授权书", "作者签名"],
+      "protectedByDefault": true,
+      "allowedActions": ["默认保护不刷写", "仅明确授权时恢复参考稿声明/授权书"]
+    },
+    {
+      "name": "中文摘要",
+      "cues": ["摘要", "摘  要", "关键词"],
+      "protectedByDefault": false,
+      "allowedActions": ["标题居中无缩进", "正文小四宋体", "关键词标签字符级加粗；同段摘要未经授权不拆段"]
+    },
+    {
+      "name": "英文摘要",
+      "cues": ["Abstract", "ABSTRACT", "Keywords", "Key words"],
+      "protectedByDefault": false,
+      "allowedActions": ["全西文 Times New Roman", "Keywords 标签加粗"]
+    },
+    {
+      "name": "目录",
+      "cues": ["目录", "目  录", "Contents", "图目录", "表目录"],
+      "protectedByDefault": true,
+      "allowedActions": ["检测 TOC_MIXED_TITLE 混段时先分离标题再规范", "按授权刷新原生 TOC 并规范条目字体与右制表位", "绝不伪造页码"]
+    },
+    {
+      "name": "正文",
+      "cues": ["第1章", "第一章", "1.1", "1.1.1"],
+      "protectedByDefault": false,
+      "allowedActions": ["统一正文与各级标题字体槽、缩进、行距与段间距", "一级标题按需段前分页，各级标题开 keepWithNext"]
+    },
+    {
+      "name": "图表题注",
+      "cues": ["图1", "图 1", "表1", "表 1", "Figure", "Table"],
+      "protectedByDefault": false,
+      "allowedActions": ["居中无缩进五号字", "表题开 keepWithNext，内嵌图段居中无缩进且与下方图题同页", "按授权转 SEQ 域"]
+    },
+    {
+      "name": "参考文献",
+      "cues": ["参考文献", "References", "[1]", "[2]"],
+      "protectedByDefault": false,
+      "allowedActions": ["五号宋体 + Times New Roman", "悬挂缩进 2 字符", "严禁改动 [1] 编号、文献类型标识与 DOI"]
+    },
+    {
+      "name": "致谢与附录",
+      "cues": ["致谢", "致  谢", "附录"],
+      "protectedByDefault": false,
+      "allowedActions": ["标题按一级标题规范", "保护致谢末尾个人落款与日期"]
+    }
+  ],
+  "auditChecks": [
+    "核对封面、声明与授权书是否未被正文格式误刷",
+    "核对中英文正文/标题字体槽（中文宋体/黑体，西文 Times New Roman）是否达标",
+    "核对内嵌图片与公式段落是否已清除首行缩进",
+    "核对三线表（顶底 1.5pt、栏目 0.5pt、无竖线）与跨页表头 repeatHeader / cantSplit",
+    "核对分节页码（封面隐藏、前置罗马、正文阿拉伯起始 1）是否仅作用于已授权分节",
+    "核对参考文献悬挂缩进及交叉引用/书签完整无损"
+  ],
+  "forbiddenActions": [
+    "严禁将正文首行缩进 2 字符套用到图片、公式、封面、标题、图题、表题",
+    "严禁在未获明确授权时拆分同段摘要或擅自插入分节符",
+    "严禁修改 oMath 数学公式 XML、REF/PAGEREF 交叉引用或 _Toc 书签",
+    "严禁将手工敲出的假目录未经授权直接替换，或宣称已验证 Word 实际分页页码"
+  ],
+  "advisorySpec": {
+    "advisoryOnly": true,
+    "note": "以下参数仅在用户原文与学校样板均未指定时作参考，绝不覆盖显式要求。",
+    "page": { "size": "A4", "widthTwips": 11906, "heightTwips": 16838, "marginsTwips": { "top": 1440, "bottom": 1440, "left": 1701, "right": 1417 } },
+    "typography": {
+      "heading1": { "fontName": "黑体", "latinName": "Times New Roman", "sizePt": 16, "alignment": "Centered", "firstLineIndentChars": 0, "pageBreakBefore": true, "keepWithNext": true },
+      "heading2": { "fontName": "黑体", "latinName": "Times New Roman", "sizePt": 14, "alignment": "Left", "firstLineIndentChars": 0, "keepWithNext": true },
+      "heading3": { "fontName": "黑体", "latinName": "Times New Roman", "sizePt": 12, "alignment": "Left", "firstLineIndentChars": 0, "keepWithNext": true },
+      "body": { "fontName": "宋体", "latinName": "Times New Roman", "sizePt": 12, "alignment": "Justified", "firstLineIndentChars": 2, "lineSpacingPt": 20 },
+      "caption": { "fontName": "宋体", "latinName": "Times New Roman", "sizePt": 10.5, "alignment": "Centered", "firstLineIndentChars": 0 },
+      "references": { "fontName": "宋体", "latinName": "Times New Roman", "sizePt": 10.5, "alignment": "Justified", "hangingIndentChars": 2, "lineSpacingPt": 18 }
+    },
+    "tables": { "style": "three-line", "outerPt": 1.5, "headerRulePt": 0.5, "repeatHeader": true, "cantSplit": true },
+    "pagination": { "cover": "hidden", "frontMatter": "upperRoman", "body": "decimal" }
+  }
+}

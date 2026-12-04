@@ -665,7 +665,7 @@ function saveCurrent() {
 
 async function prepareLogout() {
   if (busy.value || extracting.value) return false
-  return !isEditorDirty.value || await save()
+  return !isEditorDirty.value || (await save())
 }
 
 defineExpose({

@@ -95,8 +95,8 @@ function findAnchorNode(scroll: HTMLElement, id: string, offset: number | null) 
       if (Number(run.dataset.start) <= offset && offset < Number(run.dataset.end))
         return run.closest<HTMLElement>('.docx-line') || run
     }
-    // A continuation may be mounted without the line we need. Walk from the
-    // block's start before falling back to a fragment.
+    // 跨页续段可能尚未挂载目标行；先从块起始位置向后查找，
+    // 再回退到片段匹配。
     return null
   }
   return fragments[0] || null
@@ -109,9 +109,9 @@ function visiblePages(scroll: HTMLElement, viewport: DOMRect) {
   })
 }
 
-// One editor, one live scrollport. During replacement only, keep an inert
-// copy of its visible pages over the SDK's incomplete layout/loading chrome.
-// Nothing from this transient layer is serialized back into the document.
+// 单编辑器单滚动视口：仅在替换文稿期间覆盖一层静态快照，
+// 遮住 SDK 尚未完成重排或加载时的过渡画面；
+// 该过渡层内容绝不会序列化回文档。
 export function keepDraftReadingPosition(frame: HTMLElement, editor: DocxEditorInstance) {
   const scroll = frame.querySelector<HTMLElement>(viewportSelector)
   const oldPages = scroll?.querySelector('.docx-pages')
@@ -169,7 +169,7 @@ export function keepDraftReadingPosition(frame: HTMLElement, editor: DocxEditorI
   function onScroll(event: Event) {
     if (oldPages?.isConnected) remember()
     else if (!event.isTrusted) {
-      // The SDK dispatches a synthetic scroll after restoring its coordinates.
+      // SDK 在恢复坐标后会主动派发一次合成滚动事件。
       lastTop = scroll!.scrollTop
       lastLeft = scroll!.scrollLeft
     } else if (intendedScroll) {
@@ -195,16 +195,16 @@ export function keepDraftReadingPosition(frame: HTMLElement, editor: DocxEditorI
 
   async function restore(isCurrent: () => boolean) {
     if (disposed || !isCurrent() || !scroll!.isConnected || oldPages?.isConnected) return
-    // Do not count a programmatic scroll used to materialize the new anchor.
+    // 不将用于定位新锚点的程序化滚动计为用户主动滚动。
     intendedScroll = false
-    // The SDK has settled and restored its pixel offset. Resolve against the
-    // newly mounted tree; never treat an old SDK block index as identity.
+    // SDK 已完成重排并恢复像素偏移，按新挂载的文档树重新解析锚点，
+    // 绝不把旧版 SDK 块索引当作稳定标识。
     const anchor = resolveAnchor(editor, anchors)
     const move = (top: number) => scroll!.scrollTo({ top, left: originalLeft + scrollLeftDelta, behavior: 'instant' })
     if (!anchor) { move(originalTop + scrollDelta); return }
     let node = findAnchorNode(scroll!, anchor.id, anchor.offset)
     if (!node && editor.scrollToBlock(anchor.id, { block: 'start', offsetPx: 0 })) {
-      // Offscreen virtual pages may need a paint cycle to mount their contents.
+      // 屏外虚拟分页可能需要等待一帧绘制周期才能完成内容挂载。
       await new Promise<void>(resolve => {
         const timeout = view.setTimeout(() => { view.cancelAnimationFrame(frame); resolve() }, 100)
         const frame = view.requestAnimationFrame(() => { view.clearTimeout(timeout); resolve() })

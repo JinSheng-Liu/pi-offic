@@ -64,12 +64,20 @@ export type ChatStep = {
   detail?: string
 }
 
+export type AgentActivityDetail = {
+  kind: 'kv' | 'item' | 'pass' | 'fail' | 'error'
+  label?: string
+  text: string
+}
+
 export type AgentActivity = {
   id: string
   kind: 'tool' | 'skill' | 'reasoning'
+  category?: 'read' | 'plan' | 'write' | 'verify'
   contentIndex?: number
   label: string
   detail?: string
+  details?: AgentActivityDetail[]
   tag?: string
   input?: string
   output?: string

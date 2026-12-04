@@ -8,7 +8,9 @@ export function provideWorkspaceRequests() {
   const account = useStudioAccount()
   const workspaceId = account.workspaceId.value
   let disposed = false
-  onBeforeUnmount(() => { disposed = true })
+  onBeforeUnmount(() => {
+    disposed = true
+  })
   const isWorkspaceActive = () => !disposed && account.canEnter.value && account.workspaceId.value === workspaceId
   const fetchWorkspace: typeof fetch = async (url, options) => {
     if (!isWorkspaceActive()) {
@@ -27,7 +29,7 @@ export function provideWorkspaceRequests() {
   const requests = {
     fetchWorkspace,
     isWorkspaceActive,
-    api: <T>(url: string, options?: RequestInit) => api<T>(url, options, fetchWorkspace),
+    api: <T>(url: string, options: RequestInit = {}) => api<T>(url, options, fetchWorkspace),
   }
   provide(workspaceRequestsKey, requests)
   return requests
@@ -35,6 +37,6 @@ export function provideWorkspaceRequests() {
 
 export function useWorkspaceRequests() {
   const requests = inject<ReturnType<typeof provideWorkspaceRequests>>(workspaceRequestsKey)
-  if (!requests) throw new Error('工作台请求未初始化')
+  if (!requests) throw new Error('工作台请求上下文未初始化')
   return requests
 }

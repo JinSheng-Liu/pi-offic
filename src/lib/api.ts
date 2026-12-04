@@ -10,7 +10,7 @@ export async function api<T>(url: string, options: RequestInit = {}, request: ty
       const body = await response.json()
       message = body?.error || message
     } catch {
-      /* Ignore non-JSON error body */
+      /* 忽略非 JSON 格式的错误响应体 */
     }
     throw new Error(`${url}: ${message}`)
   }
@@ -27,7 +27,7 @@ export async function consumeEvents(
       const body = await response.json()
       message = body?.error || message
     } catch {
-      /* Ignore non-JSON error body */
+      /* 忽略非 JSON 格式的错误响应体 */
     }
     throw new Error(message)
   }
@@ -81,8 +81,8 @@ export async function consumeEvents(
       }
     }
   } finally {
-    // Recovery must never race an editor update already in flight, including
-    // when the transport fails before the final SSE frame arrives.
+    // 异常恢复绝不能与进行中的编辑器更新发生竞态，即使
+    // 传输在最后一个 SSE 帧到达前中断也必须等待已触发处理器完成。
     await Promise.all(handlers)
     reader.releaseLock()
   }

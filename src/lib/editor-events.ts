@@ -1,4 +1,4 @@
-// Apply the latest working draft without retaining a queue of expired revisions.
+// 始终直接应用最新工作稿，不积压已过期的历史修订队列。
 export function createDraftRefreshQueue(load: () => Promise<void>, needsRefresh: () => boolean) {
   let running: Promise<void> | undefined
   return () => {
